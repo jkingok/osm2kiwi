@@ -479,10 +479,13 @@ def validate(out, links=None, disc=PRADO):
     ok(dep[0] == 8 and dep[1] == 36, 'ARGSR001 genre menu parses: %d top genres + %d leaves (disc: 8 + 36 = 44)' % (
         dep[0], dep[1]))
     import genre_write
-    want = [(d, o['CTGY'], o['CTG2'], o['KBTP'], o.get('VOID')) for d, o in genre_write.load_csv()]
-    ok([(d, o['CTGY'], o['CTG2'], o['KBTP'], o.get('VOID')) for d, o, _ in g] == want,
-       'ARGSR001 genre codes/KBTP/icons == genre_menu.csv (%s menu)' % (
-           'reference' if g[0][2][1] == 'Restaurant' else 'own'))
+    if os.path.exists(genre_write.CSV):   # local transcription of the factory menu; not distributed
+        want = [(d, o['CTGY'], o['CTG2'], o['KBTP'], o.get('VOID')) for d, o in genre_write.load_csv()]
+        ok([(d, o['CTGY'], o['CTG2'], o['KBTP'], o.get('VOID')) for d, o, _ in g] == want,
+           'ARGSR001 genre codes/KBTP/icons == genre_menu.csv (%s menu)' % (
+               'reference' if g[0][2][1] == 'Restaurant' else 'own'))
+    else:
+        print('  skip ARGSR001 vs genre_menu.csv (no local genre_menu.csv)')
     print('== size')
     tot = os.path.getsize(os.path.join(out, 'INDEXDAT.KWI')) + sum(
         os.path.getsize(os.path.join(idx, f)) for f in os.listdir(idx))
