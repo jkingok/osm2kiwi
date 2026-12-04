@@ -10,7 +10,7 @@ _REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproj
 sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
 os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
 import sys, pickle
-import osm_l0_roads_au as L
+import osm_l0_roads as L
 ways = {int(l.split('\t')[1]) for l in list(open(sys.argv[1]))[1:]}
 F = pickle.load(open('features.pkl', 'rb'))
 ex = L.extra_links(F, ways, L.EXTRA_ID0)

@@ -42,7 +42,6 @@ F="$WORK/factory"; B="$WORK/boxes"; C="$WORK/conflate"; R="$WORK/routing"; X="$W
 L="$WORK/levels"; T="$WORK/street"; I="$WORK/index"; D="$WORK/disc"
 FULL_BBOX=112.0,-44.5,154.0,-9.0
 PBF="$PBF_IN"; [ "$USE_MRWA" = 1 ] && PBF="$C/au_mrwa.osm.pbf"
-[ "$BBOX" != "$FULL_BBOX" ] && PBF="$C/area.osm.pbf"   # test areas: everything works on a clip of the extract
 
 log() { printf '\n=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 py()  { "$PYTHON" "$@"; }
@@ -69,18 +68,13 @@ stage_factory() {
 
 stage_conflate() {
   fresh "$C"
-  local base="$PBF_IN"
   if [ "$USE_MRWA" = 1 ]; then
     log "conflate: Main Roads WA open data into the Australia extract"
     osmium extract -b "$WA_BBOX" "$PBF_IN" -o "$C/wa_clip.osm.pbf" --overwrite
     py "$S/mrwa_conflate.py" "$C/wa_clip.osm.pbf" "$MRWA_DIR" - "$C" "$JOBS" --apply-to "$PBF_IN" --out au_mrwa.osm.pbf
-    rm -f "$C/wa_clip.osm.pbf"; base="$C/au_mrwa.osm.pbf"
+    rm -f "$C/wa_clip.osm.pbf"
   else
     log "conflate: skipped (USE_MRWA=0)"
-  fi
-  if [ "$BBOX" != "$FULL_BBOX" ]; then
-    log "conflate: clip to the test area $BBOX"
-    osmium extract -b "$BBOX" -s smart "$base" -o "$C/area.osm.pbf" --overwrite
   fi
 }
 
