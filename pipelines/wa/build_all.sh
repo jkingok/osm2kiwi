@@ -89,6 +89,7 @@ stage_osm() {
     py "$S/wa_land_assemble.py"                      # wa_land.pkl
     py "$S/extract_l0extra.py" "$PBF"                # l0extra.pkl
     py "$REPO/src/display/extract_places.py" "$PBF"              # places.pkl
+    py "$REPO/src/display/adm_extract.py" "$PBF" localities.pkl   # suburb polygons for the L0 A= records
   )
   log "osm/display: per-parcel content (JOBS=$JOBS, CANONICAL_CONTENT=$CANONICAL_CONTENT)"
   ( cd "$O"
