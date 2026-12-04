@@ -172,8 +172,9 @@ def main(boxes_path, out_path, levels):
         # --- land (state polygon, slot 16) and sea (0x0121) ---
         lp = unary_union([land_parts[j] for j in ltree.query(B)]) if len(ltree.query(B)) else Polygon()
         landB = lp.intersection(B)
-        sea = B.difference(lp) if not landB.is_empty else (B if B.intersects(state.envelope) else Polygon())
-        if sea.is_empty is False and not state.buffer(0.5).intersects(B): sea = Polygon()
+        # sea everywhere that is not land, open ocean included: the factory paints every parcel of the disc,
+        # and parcels left without sea draw white (Disc 4: 64,000 open-ocean tiles)
+        sea = B.difference(lp) if not landB.is_empty else B
         for kind, geom, slot, typ in (('land', landB, 16, 0x0132), ('sea', sea, 2, 0x0121)):
             g = to_grid(geom, P).simplify(EPS) if not geom.is_empty else geom
             polys = list(grid_parts(g, P, 'poly')) if not g.is_empty else []

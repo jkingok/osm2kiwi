@@ -25,3 +25,4 @@ for i in range(len(states)):
 border=unary_union(bl)
 print('land area',land.area,'border len',border.length)
 pickle.dump(land,open('wa_land.pkl','wb')); pickle.dump(dict(state=au,border=border),open('au_border.pkl','wb'))
+pickle.dump([(s['name'].upper(), s['geom']) for s in f['state']], open('states.pkl','wb'))   # osm_l0_roads: A=SUBURB, STATE NAME

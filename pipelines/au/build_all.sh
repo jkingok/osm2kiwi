@@ -3,7 +3,7 @@
 #
 #   pipelines/au/build_all.sh PROFILE [STAGE...]
 #     PROFILE = a disc profile, e.g. pipelines/au/discs/disc6.env (or discs/test_perth.env for a small test area)
-#     STAGE   = check factory conflate routing extract levels street index assemble verify (default: all, in order)
+#     STAGE   = check factory conflate routing extract levels index street assemble verify (default: all, in order)
 #
 # Environment (all optional):
 #   KIWI_WORK  work folder holding the inputs listed in the profile's INPUTS file (default: the folder above kiwi-tools)
@@ -40,7 +40,9 @@ WA_BBOX=112.5,-35.5,129.0,-13.5                   # Main Roads WA data covers We
 S="$REPO/pipelines/au/steps"; N="$REPO/pipelines/au/national"; WS="$REPO/pipelines/wa/steps"
 F="$WORK/factory"; B="$WORK/boxes"; C="$WORK/conflate"; R="$WORK/routing"; X="$WORK/extract"
 L="$WORK/levels"; T="$WORK/street"; I="$WORK/index"; D="$WORK/disc"
+FULL_BBOX=112.0,-44.5,154.0,-9.0
 PBF="$PBF_IN"; [ "$USE_MRWA" = 1 ] && PBF="$C/au_mrwa.osm.pbf"
+[ "$BBOX" != "$FULL_BBOX" ] && PBF="$C/area.osm.pbf"   # test areas: everything works on a clip of the extract
 
 log() { printf '\n=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 py()  { "$PYTHON" "$@"; }
@@ -66,12 +68,20 @@ stage_factory() {
 }
 
 stage_conflate() {
-  [ "$USE_MRWA" = 1 ] || { log "conflate: skipped (USE_MRWA=0)"; return 0; }
-  log "conflate: Main Roads WA open data into the Australia extract"
   fresh "$C"
-  osmium extract -b "$WA_BBOX" "$PBF_IN" -o "$C/wa_clip.osm.pbf" --overwrite
-  py "$S/mrwa_conflate.py" "$C/wa_clip.osm.pbf" "$MRWA_DIR" - "$C" "$JOBS" --apply-to "$PBF_IN" --out au_mrwa.osm.pbf
-  rm -f "$C/wa_clip.osm.pbf"
+  local base="$PBF_IN"
+  if [ "$USE_MRWA" = 1 ]; then
+    log "conflate: Main Roads WA open data into the Australia extract"
+    osmium extract -b "$WA_BBOX" "$PBF_IN" -o "$C/wa_clip.osm.pbf" --overwrite
+    py "$S/mrwa_conflate.py" "$C/wa_clip.osm.pbf" "$MRWA_DIR" - "$C" "$JOBS" --apply-to "$PBF_IN" --out au_mrwa.osm.pbf
+    rm -f "$C/wa_clip.osm.pbf"; base="$C/au_mrwa.osm.pbf"
+  else
+    log "conflate: skipped (USE_MRWA=0)"
+  fi
+  if [ "$BBOX" != "$FULL_BBOX" ]; then
+    log "conflate: clip to the test area $BBOX"
+    osmium extract -b "$BBOX" -s smart "$base" -o "$C/area.osm.pbf" --overwrite
+  fi
 }
 
 stage_routing() {
@@ -83,7 +93,156 @@ stage_routing() {
   py "$WS/region_lookup.py" "$R/REGION_provisional.KWI" "$R/region_lookup.tsv"
 }
 
-STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(check factory conflate routing extract levels street index assemble verify)
+stage_extract() {
+  log "extract: display features, coast/land/state borders, street-level extras, places, localities, ABS ranks"
+  fresh "$X"
+  ( cd "$X"
+    py "$N/osm_extract_display_au.py" "$PBF"                  # features.pkl (roads, ferries, areas, states)
+    py "$WS/coast.py" "$PBF"                                  # coast.pkl
+    py "$N/au_land_assemble.py"                               # wa_land.pkl (land) + au_border.pkl (states, borders)
+    py "$WS/extract_l0extra.py" "$PBF"                        # l0extra.pkl (buildings, rail, waterways)
+    py "$REPO/src/display/extract_places.py" "$PBF"           # places.pkl
+    py "$REPO/src/display/adm_extract.py" "$PBF" localities.pkl
+    mkdir -p abs
+    unzip -q -j -o "$ABS_SAL" '*/2021Census_G01_AUST_SAL.csv' 'Metadata/2021Census_geog_desc_1st_2nd_3rd_release.xlsx' -d abs
+    unzip -q -j -o "$ABS_LGA" '*/2021Census_G01_AUST_LGA.csv' -d abs
+    py "$REPO/pipelines/au/aucode_abs_au.py" abs/2021Census_G01_AUST_SAL.csv abs/2021Census_G01_AUST_LGA.csv \
+       abs/2021Census_geog_desc_1st_2nd_3rd_release.xlsx       # place_rank_au.pkl
+    py "$N/au_extra_links.py" "$R/link_ids.tsv" extra_links.pkl   # non-routable display links (IDs from 3,000,001)
+  )
+}
+
+link_extract() { for f in features.pkl coast.pkl wa_land.pkl au_border.pkl states.pkl l0extra.pkl places.pkl localities.pkl place_rank_au.pkl extra_links.pkl; do ln -sf "$X/$f" "$1/$f"; done; }
+
+stage_levels() {
+  log "levels: L1-L6 content, budgets, national road order, background caps, labels, L5 highways, L6 view"
+  fresh "$L"; link_extract "$L"
+  ( cd "$L"; BX="$B/au_boxes_L1-6.json"
+    py "$N/osm_levels_au.py" "$BX" lv3456.json.gz 3,4,5,6 &
+    py "$N/osm_levels_au.py" "$BX" lv2.json.gz 2 &
+    wait
+    for k in 0 1 2 3; do py "$N/osm_levels_au.py" "$BX" "lv1_$k.json.gz" 1 "$k/4" & [ $(( (k + 1) % JOBS )) = 0 ] && wait; done; wait
+    for f in lv3456 lv2 lv1_0 lv1_1 lv1_2 lv1_3; do
+      py "$WS/canonical_content.py" "$f.json.gz" "$f.json.gz"                 # platform-independent piece order
+      py "$N/budget_au.py" "$f.json.gz" "safe_$f.json.gz"                      # factory per-parcel maxima
+      py "$N/bgcap.py" "safe_$f.json.gz" "bg_$f.json.gz"                        # background frames <= 90% FMAX
+      py "$N/road_global.py" "$f.json.gz" "bg_$f.json.gz" "cap_$f.json.gz" "$BX"      # one national road keep order
+    done
+    py "$REPO/src/display/l5_roads.py" "$F/ALLDATA.KWI" cap_lv3456.json.gz l5.json.gz
+    py "$N/l6_view.py" "$BX" cap_lv3456.json.gz l6.json.gz names_L6.json.gz
+    py "$S/override.py" cap_lv3456.json.gz final_lv3456.json.gz l5.json.gz l6.json.gz
+    for f in lv2 lv1_0 lv1_1 lv1_2 lv1_3; do ln -sf "cap_$f.json.gz" "final_$f.json.gz"; done
+    py "$REPO/src/display/osm_names.py" "$BX" names_raw.json.gz 1,2,3,4,5,6
+    py "$REPO/pipelines/au/aucode_thin_screen.py" names_raw.json.gz names_screen.json.gz "$BX"   # ABS-ranked, spaced per car screen
+    py "$N/namecap.py" names_screen.json.gz names_cap.json.gz "$BX"                            # L1-L4 name frames <= 90% FMAX
+    py "$S/override.py" names_cap.json.gz names_L1-6.json.gz names_L6.json.gz
+  )
+}
+
+stage_index() {
+  log "index: G-NAF per state, OSM POIs, zones, link snap, POI re-snap to route-planning links, Australia-only index"
+  fresh "$I"; local IX="$REPO/src/index" OD="$REPO/src/opendata" bb=()
+  [ "$BBOX" != "$FULL_BBOX" ] && bb=(--bbox "$BBOX")
+  for st in WA NT SA QLD NSW ACT VIC TAS OT; do
+    parts=1; case $st in NSW|VIC) parts=2;; QLD) parts=4;; esac
+    py "$OD/gnaf_extract.py" --zip "$GNAF" --state $st --parts $parts --out "$I/opendata/$st" "${bb[@]+"${bb[@]}"}"
+  done
+  py "$OD/osm_poi_extract.py" --osm "$PBF" --out "$I/osm" --procs "$JOBS"
+  py "$IX/minor_osm.py" extract "$PBF" "$I/osm/osm_cache.pkl"
+  py "$IX/au_split.py" grid  --opendata "$I/opendata" --out "$I/zones" --disc "$F"
+  for z in 1 2 3 4 5 6 7; do py "$IX/au_split.py" gnaf --opendata "$I/opendata" --out "$I/zones" --disc "$F" --zone $z; done
+  py "$IX/au_split.py" pois  --pois "$I/osm/pois.csv" --out "$I/zones" --disc "$F"
+  py "$IX/au_split.py" cache --cache "$I/osm/osm_cache.pkl" --out "$I/zones" --disc "$F"
+  py "$IX/link_snap.py" --pbf "$PBF" --link-ids "$R/link_ids.tsv" --opendata "$I/zones/z001/opendata" --out "$I/links" \
+     --geom "$I/links/link_geom.npz" --geometry-only --rebuild
+  for z in 1 2 3 4 5 6 7; do Z="$I/zones/z00$z"
+    py "$IX/link_snap.py" --pbf "$PBF" --link-ids "$R/link_ids.tsv" --opendata "$Z/opendata" --out "$Z/links" \
+       --geom "$I/links/link_geom.npz" --subset --chunk 1000000 --procs "$JOBS"
+    mv "$Z/links/pois_linked.csv" "$Z/links/pois_linked_snap.csv"          # POIs routed only from REGION links (Disc 4)
+    py "$IX/poi_region_resnap.py" --link-ids "$R/link_ids.tsv" --route-levels "$R/link_route_levels.tsv" \
+       --in "$Z/links/pois_linked_snap.csv" --out "$Z/links/pois_linked.csv"
+  done
+  py "$IX/zone_table.py" extract "$F" "$I/zone_table.json"                 # zone layer values from your own disc
+  py "$IX/build_idx.py" all "$I/set" --zones "$I/zones" --geom "$I/links/link_geom.npz" --link-ids "$R/link_ids.tsv" \
+     --disc "$F" --zone-table "$I/zone_table.json" --keep-zones 1-7
+}
+
+bbox_of() { py -c "import json,sys; b=json.load(open(sys.argv[1])); print('%.4f,%.4f,%.4f,%.4f' % (min(x['box'][0] for x in b)-.02, min(x['box'][1] for x in b)-.02, max(x['box'][2] for x in b)+.02, max(x['box'][3] for x in b)+.02))" "$1"; }
+
+street_region() {   # one regional shard of level 0: content, background caps, routable roads
+  local r="$1" bb; bb=$(bbox_of "$r/boxes.json")
+  osmium extract -b "$bb" -s complete_ways "$PBF" -o "$r/area.osm.pbf" --overwrite >/dev/null 2>&1 \
+    || { echo "osmium-tool is needed for the street stage" >&2; return 1; }
+  ( cd "$r"
+    py "$N/osm_levels_au.py" boxes.json lv0_raw.json.gz 0
+    py "$WS/canonical_content.py" lv0_raw.json.gz lv0_raw.json.gz
+    py "$N/bgcap.py" lv0_raw.json.gz lv0.json.gz
+    NAMES=../names_L0.json.gz LOCALITIES=../localities.pkl STATES=../states.pkl EXTRA_PKL=../extra_links.pkl \
+    KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" \
+      py "$REPO/src/display/osm_l0_roads.py" area.osm.pbf boxes.json "$R/region_lookup.tsv" l0r.json.gz "$R/link_ids.tsv" "$bb"
+    rm -f area.osm.pbf )
+}
+
+stage_street() {
+  log "street: level 0 in regional shards (content, background caps, routable roads with state names and object caps)"
+  fresh "$T"; link_extract "$T"
+  ( cd "$T"
+    py "$N/l0_split.py" "$B/au_boxes_L0.json" regions "${L0_STEP:-2.0}"
+    py "$REPO/src/display/osm_names.py" "$B/au_boxes_L0.json" names_L0.json.gz 0 )
+  local n=0
+  for r in "$T"/regions/r*; do
+    street_region "$r" > "$r.log" 2>&1 & n=$((n + 1))
+    [ $((n % JOBS)) = 0 ] && wait
+  done; wait
+  for r in "$T"/regions/r*; do [ -f "$r/l0r.json.gz" ] || { echo "street: $r failed, see $r.log" >&2; tail -5 "$r.log" >&2; return 1; }; done
+}
+
+stage_assemble() {
+  log "assemble: ALLDATA, tile-aligned REGION, region refs, INDEXDAT, coverage, image, audit, pre-burn gate"
+  fresh "$D"; local A="$D/ALLDATA_full.KWI" RL="$R/region_lookup.tsv" FB="$F/ALLDATA.KWI" bbx=--bbox="$FULL_BBOX"
+  export KIWI_REGION_LOOKUP="$RL"
+  cp "$FB" "$A"
+  py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$L/final_lv3456.json.gz" "$L/final_lv2.json.gz" \
+     --names "$L/names_L1-6.json.gz" --regions "$RL" "$bbx"
+  for k in 0 1 2 3; do
+    py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$L/final_lv1_$k.json.gz" --append --names "$L/names_L1-6.json.gz" --regions "$RL" "$bbx"
+  done
+  for r in "$T"/regions/r*; do
+    py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$r/lv0.json.gz" --append --names "$T/names_L0.json.gz" \
+       --l0-roads "$r/l0r.json.gz" --regions "$RL" "$bbx" | tail -1
+  done
+  log "assemble: REGION cut along the level-0 tiles (one route-planning region per tile), header region refs"
+  py "$REPO/src/display/l0_atoms.py" "$A" "$D/l0_atoms.pkl"
+  py "$REPO/src/routing/osm_region.py" "$PBF" "$D/REGION.KWI" --no-corridors --tile-atoms "$D/l0_atoms.pkl" --tile-regions-out "$D/tile_regions.tsv"
+  py "$WS/region_lookup.py" "$D/REGION.KWI" "$D/region_lookup.tsv"
+  cp "$A" "$D/ALLDATA_work.KWI"
+  py "$REPO/src/routing/region_refs.py" "$A" "$D/ALLDATA_work.KWI" --tiles "$D/tile_regions.tsv" --lookup "$D/region_lookup.tsv" --atoms "$D/l0_atoms.pkl"
+  py "$REPO/src/display/kiwi_compact.py" "$D/ALLDATA_work.KWI" "$D/ALLDATA.KWI" --data-version "$DATA_VERSION"
+  rm -f "$D/ALLDATA_work.KWI"
+  py "$REPO/src/disc/set_identity.py" indexdat "$I/set/INDEXDAT.KWI" "$D/INDEXDAT.KWI" --stamp "$INDEXDAT_STAMP"
+  log "assemble: coverage pictures, image, audit, pre-burn gate"
+  py "$REPO/pipelines/au/tools/gen_coverage_au.py" "$REF" "$L/final_lv3456.json.gz" "$B/au_boxes_L1-6.json" "$D/coverage" --tag "$COVERAGE_TAG"
+  local cov=()
+  while IFS= read -r f; do cov+=(--put "/${f#$D/coverage/}=$f"); done < <(find "$D/coverage/COVERAGE" -name '*.BMP' | LC_ALL=C sort)
+  py "$REPO/src/disc/iso_build.py" layout "$REF" -o "$D/layout_ref.json"
+  py "$REPO/src/disc/set_identity.py" layout "$D/layout_ref.json" "$D/layout.json" --volume-id "$VOLUME_ID"
+  py "$REPO/src/disc/iso_build.py" build "$D/layout.json" "$D/$ISO_NAME" \
+     --put "/ALLDATA.KWI=$D/ALLDATA.KWI" --put "/REGION.KWI=$D/REGION.KWI" \
+     --put-dir "/IDX=$I/set/IDX" --prune --put "/INDEXDAT.KWI=$D/INDEXDAT.KWI" \
+     "${cov[@]}" --version-text "$VERSION_TEXT" --size-limit "$SIZE_LIMIT"
+  py "$REPO/src/disc/iso_audit.py" "$D/$ISO_NAME" "$REF" --json "$D/audit.json"
+  py "$REPO/src/disc/preburn_check.py" "$D/$ISO_NAME" "$REF" --skip-audit --no-disc-log --json "$D/preburn.json" \
+     || { [ "${PREBURN_STRICT:-1}" = 1 ] && return 1; echo "preburn: not all checks pass (PREBURN_STRICT=0)"; }
+  sha "$D/$ISO_NAME"
+}
+
+stage_verify() {
+  log "verify: outputs against ${EXPECTED:-<none>}"
+  [ -n "${EXPECTED:-}" ] || { echo "profile has no EXPECTED file yet: record one with pipelines/wa/steps/hash_outputs.py $WORK" >&2; exit 1; }
+  py "$WS/verify_outputs.py" "$WORK" "$REPO/$EXPECTED"
+}
+
+STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(check factory conflate routing extract levels index street assemble verify)
 mkdir -p "$WORK"
 log "kiwi-tools $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')  profile=$(basename "$PROFILE") (disc $DISC, $VERSION_TEXT)  bbox=$BBOX  mrwa=$USE_MRWA  WORK=$WORK"
 for s in "${STAGES[@]}"; do

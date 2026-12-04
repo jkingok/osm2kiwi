@@ -34,7 +34,7 @@ Street names / suburbs (tap-to-identify, address search; factory format decoded 
   MultiLink: [size 4|3][flags][admin name D][street name D], flags 0xe000 (same suburb and
   street both sides, street stored; 0x8000 when the road has no name), address type 0 (no
   house numbers). Name D offsets point into the parcel's name frame, which this script now
-  writes too: code-14 slot = "A=SUBURB, WESTERN AUSTRALIA" records, code-2 slot = the drawn
+  writes too: code-14 slot = "A=SUBURB, STATE NAME" records, code-2 slot = the drawn
   road labels followed by "1=ROAD NAME" records; both hidden records have head
   [size][0x0420][0x0201][0x0201][x ffff][y 0][len] like the factory. Suburb = OSM locality
   (boundary=administrative, admin_level 9) containing the link midpoint (nearest if none).
@@ -72,7 +72,7 @@ ROAD_CLASS = {'motorway': 0, 'motorway_link': 0, 'trunk': 3, 'trunk_link': 3, 'p
 # Non-routable driveways/private ways (extra_links) keep 7.
 LEVEL2 = {'motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link',
           'secondary', 'secondary_link', 'tertiary', 'tertiary_link'}
-EXTRA_ID0 = 2000001
+EXTRA_ID0 = int(os.environ.get('EXTRA_ID0', '3000001'))   # first non-routable link ID; national routable IDs reach ~2.7M
 LEVEL = int(os.environ.get('LEVEL', '0'))
 RP_LEVEL = {0: 2, 1: 2, 2: 4, 3: 6, 4: 8}[LEVEL]
 SHOW = None if LEVEL == 0 else OL.ROADS[LEVEL] | ({15} if LEVEL <= 3 else set())
@@ -341,7 +341,7 @@ def split_ml(nodes):
     return out
 
 # ------------------------------------------------------------------ encoding
-ADMIN_FMT = 'A=%s, WESTERN AUSTRALIA'
+ADMIN_FMT = 'A=%s'   # sub = 'SUBURB, STATE NAME' (factory: A=SUBURB[, CITY], STATE NAME)
 HIDDEN = 0x0420, 0x0201, 0x0201
 
 def name_rec(txt, head):
@@ -432,10 +432,22 @@ def encode_frame(slots, refs, nav_ok, addr=None):
 # ------------------------------------------------------------------ main
 def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
     t0 = time.time()
-    F = pickle.load(open('features.pkl', 'rb'))
-    links, rways = build_links(pbf, None if tsv in (None, '-') else tsv)
-    nr = len(links)
-    links += extra_links(F, rways, EXTRA_ID0)
+    if os.environ.get('EXTRA_PKL'):       # AU: precomputed by au_extra_links.py (saves ~6 GB)
+        links, rways = build_links(pbf, None if tsv in (None, '-') else tsv)
+        nr = len(links); del rways
+        links += pickle.load(open(os.environ['EXTRA_PKL'], 'rb'))
+    else:
+        F = pickle.load(open('features.pkl', 'rb'))
+        links, rways = build_links(pbf, None if tsv in (None, '-') else tsv)
+        nr = len(links)
+        links += extra_links(F, rways, EXTRA_ID0)
+    if bbox:                               # AU: keep only links touching this chunk (IDs are national)
+        bb0 = [float(v) for v in bbox.split(',')]; m = 0.05
+        def touch(l):
+            xs = [p[0] for p in l['pts']]; ys = [p[1] for p in l['pts']]
+            return max(xs) >= bb0[0] - m and min(xs) <= bb0[2] + m and max(ys) >= bb0[1] - m and min(ys) <= bb0[3] + m
+        links = [l for l in links if touch(l)]; nr = sum(1 for l in links if l['nav'])
+        import gc; gc.collect()
     links.sort(key=lambda l: l['id'])
     if SHOW is not None:
         links = [l for l in links if l['dc'] in SHOW]
@@ -443,7 +455,7 @@ def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
     import numpy as np, shapely
     from shapely.geometry import Point
     locs = pickle.load(open(os.environ.get('LOCALITIES', 'localities.pkl'), 'rb'))
-    locs = [(name_text(n), g) for lv, n, g in locs if lv == '9']
+    locs = [(name_text(n), g) for lv, n, g in locs if lv in ('9', '10')]
     ltree = STRtree([g for n, g in locs])
     mids = []
     for l in links:
@@ -455,7 +467,18 @@ def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
     if miss:
         _, near = ltree.query_nearest([mids[k] for k in miss], return_distance=False)
         for a, b in zip(miss, near): sub.setdefault(a, int(b))      # nearest locality (coast, islands)
-    for k, l in enumerate(links): l['sub'] = locs[sub[k]][0] if k in sub else 'WESTERN AUSTRALIA'
+    # state of each link (midpoint in a state polygon, else the nearest), for 'A=SUBURB, STATE NAME'
+    states = pickle.load(open(os.environ.get('STATES', 'states.pkl'), 'rb'))     # [(NAME, polygon)]
+    stree = STRtree([g for n, g in states])
+    si, sg = stree.query(mids, predicate='within'); lst = {}
+    for a, b in zip(si, sg): lst.setdefault(int(a), int(b))
+    smiss = [k for k in range(len(links)) if k not in lst]
+    if smiss:
+        _, near = stree.query_nearest([mids[k] for k in smiss], return_distance=False)
+        for a, b in zip(smiss, near): lst.setdefault(a, int(b))
+    for k, l in enumerate(links):
+        st = states[lst[k]][0] if k in lst else 'AUSTRALIA'
+        l['sub'] = '%s, %s' % (locs[sub[k]][0], st) if k in sub else st
     LINK = {l['id']: l for l in links}
     global ADDR_KEY
     ADDR_KEY = lambda lid: (LINK[lid]['sub'], LINK[lid]['name'], HN.get(lid) if HN_ON else None)
@@ -641,6 +664,10 @@ def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
             nf, _, _ = name_frame(labels[key], [], []); bx = b['box']
             out[key] = dict(road='', name=base64.b64encode(nf).decode(),
                             regions=[r[0] for r in regs if not (bx[2] < r[3] or bx[0] > r[4] or bx[3] < r[2] or bx[1] > r[1])])
+    if os.environ.get('AU_CORE'):          # AU chunking: margin parcels only resolve boundary refs
+        cw, cs, ce, cn = [float(v) for v in os.environ['AU_CORE'].split(',')]
+        core = {str(b['key']) for b in boxes if cw <= (b['box'][0] + b['box'][2]) / 2 < ce and cs <= (b['box'][1] + b['box'][3]) / 2 < cn}
+        out = {k: v for k, v in out.items() if k in core}
     json.dump(out, gzip.open(out_path, 'wt'), separators=(',', ':'))
     print('%s: %d parcels, %d MultiLinks, %.1f MB road frames (%.0fs)' % (out_path, len(out), nml, tot / 1e6, time.time() - t0), file=sys.stderr)
 
