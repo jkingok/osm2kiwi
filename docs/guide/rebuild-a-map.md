@@ -1,5 +1,10 @@
 # Rebuild a published map
 
+> **Status (2026-12-04): draft.** The one-command build below runs end to end, but it still produces the first
+> (Disc 1 era) Western Australia map: the size budgets and label rules added for later discs are not in it yet, so
+> its pre-burn gate fails and no checksums are published for it. Do not burn its output. The Australia build is
+> being turned into the same kind of command.
+
 This walkthrough rebuilds the published Western Australia map disc from pinned inputs with one command, and checks
 every intermediate file and the final image against the checksums recorded in this repo. If the last line says
 `0 bad`, your disc image is identical, byte for byte, to the published one. It takes about 30 minutes on a recent
