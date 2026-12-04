@@ -177,13 +177,18 @@ street_region() {   # one regional shard of level 0: content, background caps, r
 
 stage_street() {
   log "street: level 0 in regional shards (content, background caps, routable roads with state names and object caps)"
+  if [ "${RESUME:-0}" = 1 ] && [ -f "$T/links.pkl" ]; then      # RESUME=1: keep finished shards, redo the rest
+    log "street: resuming (shards with l0r.json.gz are kept)"
+  else
   fresh "$T"; link_extract "$T"
   ( cd "$T"
     py "$N/l0_split.py" "$B/au_boxes_L0.json" regions "${L0_STEP:-2.0}"
     py "$REPO/src/display/osm_names.py" "$B/au_boxes_L0.json" names_L0.json.gz 0
     KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" py "$REPO/src/display/osm_l0_roads.py" --dump-links "$PBF" "$R/link_ids.tsv" links.pkl )
+  fi
   local n=0
   for r in "$T"/regions/r[0-9]*/; do r="${r%/}";
+    [ -f "$r/l0r.json.gz" ] && continue
     street_region "$r" > "$r.log" 2>&1 & n=$((n + 1))
     [ $((n % JOBS)) = 0 ] && wait
   done; wait

@@ -463,6 +463,7 @@ def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
     mids = []
     for l in links:
         p = l['pts']; mids.append(Point(p[len(p) // 2]) if len(p) > 2 else Point((p[0][0] + p[-1][0]) / 2, (p[0][1] + p[-1][1]) / 2))
+    mids = np.array(mids, dtype=object)             # object array even when the shard has no links (open sea)
     li, gi = ltree.query(mids, predicate='within')
     sub = {}
     for a, b in zip(li, gi): sub.setdefault(int(a), int(b))
