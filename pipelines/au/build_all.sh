@@ -183,11 +183,11 @@ stage_street() {
     py "$REPO/src/display/osm_names.py" "$B/au_boxes_L0.json" names_L0.json.gz 0
     KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" py "$REPO/src/display/osm_l0_roads.py" --dump-links "$PBF" "$R/link_ids.tsv" links.pkl )
   local n=0
-  for r in "$T"/regions/r*; do
+  for r in "$T"/regions/r[0-9]*/; do r="${r%/}";
     street_region "$r" > "$r.log" 2>&1 & n=$((n + 1))
     [ $((n % JOBS)) = 0 ] && wait
   done; wait
-  for r in "$T"/regions/r*; do [ -f "$r/l0r.json.gz" ] || { echo "street: $r failed, see $r.log" >&2; tail -5 "$r.log" >&2; return 1; }; done
+  for r in "$T"/regions/r[0-9]*/; do r="${r%/}"; [ -f "$r/l0r.json.gz" ] || { echo "street: $r failed, see $r.log" >&2; tail -5 "$r.log" >&2; return 1; }; done
 }
 
 stage_assemble() {
@@ -200,7 +200,7 @@ stage_assemble() {
   for k in 0 1 2 3; do
     py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$L/final_lv1_$k.json.gz" --append --names "$L/names_L1-6.json.gz" --regions "$RL" "$bbx"
   done
-  for r in "$T"/regions/r*; do
+  for r in "$T"/regions/r[0-9]*/; do r="${r%/}";
     py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$r/lv0.json.gz" --append --names "$T/names_L0.json.gz" \
        --l0-roads "$r/l0r.json.gz" --regions "$RL" "$bbx" | tail -1
   done
