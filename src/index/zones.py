@@ -23,7 +23,7 @@ os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and
 import sys, os
 import dctr
 
-IDX = os.path.join(os.environ['KIWI_WORK'], 'IDX')
+IDX = os.environ.get('KIWI_FACTORY_IDX') or os.path.join(os.environ['KIWI_WORK'], 'IDX')
 ZN = ['ZNSADSRC', 'ZNITSSRC', 'ZNFWYSRC', 'ZNPOISRC', 'ZNARCSRC']
 
 

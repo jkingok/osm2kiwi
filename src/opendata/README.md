@@ -23,9 +23,9 @@ PARKLANDS, SAN REMO, SECRET HARBOUR, SILVER SANDS, SINGLETON, STAKE HILL.
 ## Re-run
 
 ```sh
-cd $KIWI_WORK/kiwi-tools/opendata
-python3 gnaf_extract.py        # ~30 s, ~1.5 GB RAM -> addresses/streets/localities.csv
-python3 osm_poi_extract.py     # ~10 s (3 procs)    -> pois.csv
+cd ~/kiwi-work                                    # the work folder
+uv run kiwi-tools/src/opendata/gnaf_extract.py    # ~30 s, ~1.5 GB RAM -> addresses/streets/localities.csv
+uv run kiwi-tools/src/opendata/osm_poi_extract.py # ~10 s (3 procs)    -> pois.csv
 # options: gnaf_extract.py --mandurah-only --aliases --bbox ... --zip ... --out ...
 #          osm_poi_extract.py --osm lakelands.osm (any .osm XML or .pbf) --procs N
 ```
@@ -33,9 +33,8 @@ python3 osm_poi_extract.py     # ~10 s (3 procs)    -> pois.csv
 Inputs (in `$KIWI_WORK`): `g-naf_nov26_allstates_gda2020_psv_120.zip` (streamed
 with `zipfile`, never extracted), `western-australia-261124.osm.pbf` (Geofabrik).
 Each run writes `gnaf_extract.log` / `osm_poi_extract.log` next to the CSVs.
-Only stdlib + numpy + protobuf are needed: pyosmium is not installable on the build
-VM (PyPI blocked), so [`osm_pbf.py`](/src/opendata/osm_pbf.py) is a small PBF reader built on the installed
-protobuf (upb) package. `ot_loc_gda2020.zip` was not used: it only holds the
+Only stdlib + numpy + protobuf are needed: [`osm_pbf.py`](/src/opendata/osm_pbf.py) is a small PBF reader
+built on the protobuf (upb) package. `ot_loc_gda2020.zip` was not used: it only holds the
 Other Territories (Christmas/Cocos/Norfolk/Jervis Bay), no WA polygons.
 
 ## Text normalisation ([`kiwi_text.py`](/src/opendata/kiwi_text.py))

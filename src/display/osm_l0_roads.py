@@ -55,6 +55,7 @@ os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and
 import sys, json, gzip, pickle, struct, math, collections, base64, time, os
 from shapely.geometry import box as sbox
 from shapely.strtree import STRtree
+import os
 import osm_levels as OL
 from osm_names import text as name_text
 from osm_link_ids import assign
@@ -102,7 +103,7 @@ def code_of(hw):
     return CODE.get(hw[:-5] if hw.endswith('_link') else hw)
 
 # ------------------------------------------------------------------ links
-ROUTE_LEVELS = os.path.join(os.environ['KIWI_WORK'], 'build/routing/link_route_levels.tsv')
+ROUTE_LEVELS = os.environ.get('KIWI_ROUTE_LEVELS', os.path.join(os.environ['KIWI_WORK'], 'build/routing/link_route_levels.tsv'))
 
 def region_links(path=ROUTE_LEVELS):
     """Link IDs that are in REGION at route level 2 or above (routing's exact membership:

@@ -94,4 +94,4 @@ they rebuild against their own factory disc.
   rejoins files we split for transfer (`.part_aa`...), writes [README.md](/README.md) with sizes, sha256, licences and attribution,
   and writes `OUTDIR/puts.txt` for `iso_build.py build ... $(cat puts.txt)`.
 - Not committed yet (device git leaves lock files without delete permission): [`iso_build.py`](/src/disc/iso_build.py) (mkdirs) and
-  [`selfdesc/`](/selfdesc) in kiwi-tools, plus `$KIWI_WORK/docs/`.
+  [`selfdesc/`](/scripts/stage_zsource.sh) in kiwi-tools, plus `$KIWI_WORK/docs/`.

@@ -44,7 +44,7 @@ def main(path, level, parent_entry, div_type, content, names_path=None, roads_pa
     roads = json.load(gzip.open(roads_path, 'rt')) if roads_path else {}
     import base64
     import os
-    R = kb.load_regions(os.path.join(os.environ['KIWI_WORK'], 'build', 'routing', 'region_lookup.tsv'))
+    R = kb.load_regions(os.environ.get('KIWI_REGION_LOOKUP') or os.path.join(os.environ['KIWI_WORK'], 'build', 'routing', 'region_lookup.tsv'))
     from kiwi_levels import parcel_geometry
     pbox = next(g['box'] for g in parcel_geometry(A, [level]) if g['off'] == p0['off'])
     regs = kb.regions_for(R, level, pbox)

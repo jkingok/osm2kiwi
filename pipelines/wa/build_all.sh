@@ -37,12 +37,13 @@ JOBS="${JOBS:-3}"
 S="$REPO/pipelines/wa/steps"
 export PYTHONPATH="$REPO"
 
-PBF="$PRADO/western-australia-261124.osm.pbf"
+PBF="$PRADO/${PBF_FILE:-western-australia-261124.osm.pbf}"      # profile may set PBF_FILE
 MRWA_DIR="$PRADO/opendata/mrwa"
 # USE_MRWA=1: build from the Main Roads WA-augmented extract (pipelines/wa/steps/mrwa_conflate.py output) instead of the
 # plain Geofabrik one. It is pinned by MRWA_PBF_SHA256 in the profile; the conflation itself is an optional pre-step.
 [ "$USE_MRWA" = 1 ] && PBF="$MRWA_DIR/statewide/wa_mrwa.osm.pbf"
-GNAF="$PRADO/g-naf_nov26_allstates_gda2020_psv_120.zip"
+GNAF="$PRADO/${GNAF_FILE:-g-naf_nov26_allstates_gda2020_psv_120.zip}"   # profile may set GNAF_FILE
+INPUTS="$REPO/${INPUTS:-pipelines/wa/inputs.sha256}"   # profile may set INPUTS (sha256 list of its input files)
 REF="$PRADO/464210-2900 Aus 24 NZ 13.iso"
 F="$WORK/factory"; B="$WORK/boxes"; R="$WORK/routing"; O="$WORK/osm"
 D="$WORK/display"; X="$WORK/idx"; I="$WORK/iso"
@@ -53,8 +54,8 @@ py()  { "$PYTHON" "$@"; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 stage_check() {
-  log "check: inputs (pipelines/wa/inputs.sha256) and toolchain"
-  (cd "$PRADO" && sha -c "$REPO/pipelines/wa/inputs.sha256")
+  log "check: inputs (${INPUTS#$REPO/}) and toolchain"
+  (cd "$PRADO" && sha -c "$INPUTS")
   if [ "$USE_MRWA" = 1 ]; then
     log "check: Main Roads WA open data (pipelines/wa/mrwa.sha256)"
     (cd "$MRWA_DIR" && sha -c "$REPO/pipelines/wa/mrwa.sha256")

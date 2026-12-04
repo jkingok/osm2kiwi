@@ -7,7 +7,7 @@
 
 Input: the Geofabrik WA extract western-australia-261124.osm.pbf (default),
 read with the bundled pure-Python/protobuf reader osm_pbf.py (pyosmium is not
-installable on the build VM), or any OSM XML file such as lakelands.osm
+always installable), or any OSM XML file such as lakelands.osm
 (xml.etree.iterparse). Writes <out>/pois.csv plus <out>/osm_poi_extract.log.
 in_mandurah_bbox=1 marks the Mandurah test area (--bbox).
 

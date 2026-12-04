@@ -5,7 +5,7 @@ from public data, your own factory disc image, and the scripts in this repositor
 disk, no AI, no network and no hand steps are involved. One command runs the whole pipeline and then checks
 every intermediate and the final image against recorded sha256 values.
 
-The reference machine is **Ubuntu 24.04 on an x86-64 PC**. macOS works too (section 8).
+Proven on Linux x86-64 and arm64 and on macOS arm64 (see the proof record below).
 
 | Disc | Profile | Image | sha256 |
 |---|---|---|---|
@@ -16,98 +16,17 @@ Each disc that goes into the car gets its own profile and a new version ([`DISC_
 `COMMENT=ver.R26_V(N-1);`, with its own ALLDATA data version and INDEXDAT stamp. All of these are fixed strings
 in the profile, never the clock, so a profile always rebuilds the same image.
 
-## 1. What you need on the Ubuntu PC
-
-Put these in one folder, the work folder (`$KIWI_WORK`, for example `~/kiwi-work`), and clone this repo into it as `kiwi-tools/`. The build stops if any checksum differs.
-
-| File | sha256 | Where it comes from |
-|---|---|---|
-| `kiwi-tools/` (git repository) | tag `repro-1` | Copy it from the build machine as a git bundle (section 2) |
-| `western-australia-261124.osm.pbf` (116,536,776 B) | `09c54ecc28d4f9fb09471e34c00bbbd18548ce5caf9f07f6b909f1729ad2939a` | Geofabrik daily extract of 2026-11-24 (`https://download.geofabrik.de/australia-oceania/australia/western-australia-261124.osm.pbf`). Geofabrik deletes old daily extracts, so copy yours from the build machine and keep it. © OpenStreetMap contributors, ODbL |
-| `g-naf_nov26_allstates_gda2020_psv_120.zip` (1,729,231,139 B) | `38b947538a6af8112f41228c37f54b317a41e6ae088f85fd884e02c269cead31` | G-NAF November 2026, GDA2020, PSV, from data.gov.au ("Geocoded National Address File"). © Geoscape Australia, CC BY 4.0 |
-| `464210-2900 Aus 24 NZ 13.iso` (5,138,743,296 B) | `52c6105903e6b84a952f6dd246b3efae6a906d4eb25dbeb17912189736acd7b2` | Your own factory disc. Keep it under your control: copy it only between your own machines (USB drive or your LAN), never to a cloud service |
-| optional: `opendata/mrwa/` | [`pipelines/wa/mrwa.sha256`](/pipelines/wa/mrwa.sha256) | Main Roads WA open data (CC BY 4.0) and the augmented extract `statewide/wa_mrwa.osm.pbf` (`2d305c35…1090`). Only used by a profile with `USE_MRWA=1` |
-
-Disk: about 15 GB free. Memory: 16 GB with the default `JOBS=3`; with 8 GB set `JOBS=1` (same output, slower).
-Time: about 25 minutes on a 4-core PC.
-
-## 2. Bring the files over from the build machine
-
-On the build machine:
-
+## Running it
+Step by step, from an empty folder: [docs/guide/rebuild-a-map.md](/docs/guide/rebuild-a-map.md). In short, with the
+inputs in the work folder:
 ```sh
-cd $KIWI_WORK
-git -C kiwi-tools bundle create ~/kiwi-tools.bundle repro --tags
-shasum -a 256 ~/kiwi-tools.bundle
-# copy to a USB drive: kiwi-tools.bundle, western-australia-261124.osm.pbf,
-#   g-naf_nov26_allstates_gda2020_psv_120.zip, "464210-2900 Aus 24 NZ 13.iso"  (and opendata/mrwa/ if wanted)
+kiwi-tools/pipelines/wa/setup_env.sh                                   # uv sync --locked + version check
+kiwi-tools/pipelines/wa/build_all.sh pipelines/wa/discs/disc2.env      # all stages: check factory osm assemble verify
 ```
+Single stages work too, for example `... disc2.env assemble verify`. Options (environment): `WORK` output folder,
+`JOBS` (1..3, parallel map-content jobs; 3 needs 16 GB), `KIWI_WORK` work folder, `PYTHON` interpreter.
 
-On the Ubuntu PC:
-
-```sh
-mkdir -p $KIWI_WORK && cd $KIWI_WORK
-cp /media/$USER/<usb>/{kiwi-tools.bundle,western-australia-261124.osm.pbf,g-naf_nov26_allstates_gda2020_psv_120.zip} .
-cp "/media/$USER/<usb>/464210-2900 Aus 24 NZ 13.iso" .
-git clone -b repro kiwi-tools.bundle kiwi-tools
-git -C kiwi-tools checkout repro-1          # the tagged release
-sha256sum -c kiwi-tools/pipelines/wa/inputs.sha256 # all three must say OK
-```
-
-## 3. Toolchain (once)
-
-```sh
-sudo apt update
-sudo apt install -y git curl ca-certificates          # build
-sudo apt install -y growisofs dvd+rw-tools           # burning only (BURN.md)
-curl -LsSf https://astral.sh/uv/0.13.4/install.sh | sh   # puts uv in ~/.local/bin
-exec $SHELL -l                                        # pick up ~/.local/bin
-cd $KIWI_WORK && kiwi-tools/pipelines/wa/setup_env.sh
-```
-
-[`setup_env.sh`](/pipelines/wa/setup_env.sh) makes `$KIWI_WORK/.venv-kiwi`: CPython 3.13.16 (downloaded by uv) and exactly these wheels,
-each pinned by sha256 in [`pipelines/wa/requirements.lock`](/pipelines/wa/requirements.lock). It ends by printing the versions and stops if any differs.
-
-| Tool | Version |
-|---|---|
-| CPython | 3.13.16 (python-build-standalone, via uv 0.13.4) |
-| pyosmium | 4.3.2 (libosmium 2.23.1) |
-| shapely | 2.2.0 (GEOS 3.14.1, bundled in the wheel) |
-| numpy | 2.5.3 |
-| protobuf | 7.36.2 |
-
-The system Python is not used. After this step the build needs no network.
-
-## 4. Build
-
-```sh
-cd $KIWI_WORK
-kiwi-tools/pipelines/wa/build_all.sh pipelines/wa/discs/disc1.env        # rebuild Disc 1
-```
-
-The output goes to `$KIWI_WORK/rebuild_disc1/`; set `WORK=...` to use another, empty folder. The script runs
-these stages in order and stops at the first error:
-
-| Stage | What it does |
-|---|---|
-| `check` | sha256 of the inputs; toolchain versions |
-| `factory` | extracts the template files below from the factory ISO and checks them against [`pipelines/wa/factory_files.sha256`](/pipelines/wa/factory_files.sha256); exports the parcel box lists (grid geometry) |
-| `osm` | open data only: shared road link IDs, REGION (routing), all seven map levels, names, routable street-level roads, G-NAF addresses, OSM POIs, address/POI-to-road snapping, junction cache |
-| `assemble` | ALLDATA, the /IDX search set (validates itself, must say `VALIDATE PASS`), INDEXDAT stamp, WA coverage pictures, the ISO with the profile's version and volume id, the TomTom audit (must say `CLEAN`) and the pre-burn structure gate |
-| `verify` | compares every output with the profile's `EXPECTED` file (79 entries for Disc 1) |
-
-Single stages work too, for example `kiwi-tools/pipelines/wa/build_all.sh pipelines/wa/discs/disc1.env assemble verify`.
-
-### Success looks like
-
-```
-OK       iso/WA_R26_V00_denso.iso
-79 checked, 0 bad
-```
-
-and `sha256sum $KIWI_WORK/rebuild_disc1/iso/WA_R26_V00_denso.iso` prints `970c23b4…caa2`.
-
-## 5. Make the next disc
+## Make the next disc (see also [make-a-new-map.md](/docs/guide/make-a-new-map.md))
 
 1. Edit [`pipelines/wa/discs/disc2.env`](/pipelines/wa/discs/disc2.env) (or copy it to `discN.env`): `VERSION_TEXT` = `COMMENT=ver.R26_V(N-1);`,
    `DATA_VERSION` and `INDEXDAT_STAMP` set once to the build date, plus any fix switches. Commit it.
@@ -121,7 +40,7 @@ Code fixes (for example the street-name, suburb-list and routing fixes after the
 commits on the repo; the profile pins the version strings. `USE_MRWA=1` switches the input to the Main Roads WA
 augmented extract.
 
-## 6. What is still taken from the factory disc
+## What is still taken from the factory disc
 
 [`iso_audit.py`](/src/disc/iso_audit.py) checks that no factory map content is left. The build reads the factory ISO only for:
 
@@ -134,19 +53,19 @@ augmented extract.
 | `IDX/ARGSR001.IDX` unchanged | The Denso POI genre menu (no map content), kept by your choice |
 | Header and palette of each `COVERAGE/*.BMP` | Exact size, depth and palette the unit expects; all pixels are new |
 
-## 7. If a checksum differs
+## If a checksum differs
 
 `verify` lists every file in pipeline order; look at the **first** `DIFFERS`.
 
 * `check` fails: wrong or damaged input. Copy it again.
-* `toolchain mismatch`: run [`setup_env.sh`](/pipelines/wa/setup_env.sh) again; never install packages into the venv by hand.
-* `routing/`, `osm/` or `idx/opendata|links` differ: check `git -C kiwi-tools status` is clean and
-  `git -C kiwi-tools describe --tags` says `repro-1`.
+* `toolchain mismatch`: run [`setup_env.sh`](/pipelines/wa/setup_env.sh) again; never install packages into `.venv` by hand.
+* `routing/`, `osm/` or `idx/opendata|links` differ: check `git -C kiwi-tools status` is clean and that you are on
+  the commit the profile's checksums were recorded with.
 * Only `display/`, `idx/wa_full/`, `idx/INDEXDAT.KWI` or `iso/` differ: the factory ISO or the profile.
 
 `pipelines/wa/steps/hash_outputs.py WORK` prints a build's hashes in the same format, so two builds can be compared with `diff`.
 
-## 8. How it is kept deterministic, and on which machines it was proven
+## How it is kept deterministic, and on which machines it was proven
 
 * Every input is pinned by sha256, and so is every factory file the build reads after extraction.
 * No step reads the clock or uses randomness. Version, data version, INDEXDAT stamp, volume id and coverage tag
@@ -168,8 +87,8 @@ Proof record (2026-11-28):
 | Map geometry after canonical ordering | macOS arm64 vs Linux x86-64 | Identical |
 | Assembly from those intermediates (ALLDATA, IDX, INDEXDAT, coverage, ISO) | Linux arm64, Python 3.13.16 | `WA_R26_V00_denso.iso` = `970c23b4…caa2`, the burned Disc 1 |
 
-## 9. Keep a copy
+## Keep a copy
 
-Upstream sites remove old releases. Keep `kiwi-tools.bundle`, the pbf, the G-NAF zip and the factory ISO
+Upstream sites remove old releases. Keep the pbf, the G-NAF zip and the factory ISO
 together on a backup drive (the factory ISO is yours; do not share it). Add `~/.cache/uv` if you want
 the toolchain offline too.
