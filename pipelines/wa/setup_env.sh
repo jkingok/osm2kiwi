@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-# setup_env.sh - create the pinned Python toolchain at $PRADO/.venv-kiwi (see REPRODUCE.md).
-# Needs uv 0.13.4 (https://docs.astral.sh/uv/). uv downloads CPython 3.13.16 (python-build-standalone)
-# and installs the exact wheels listed, with sha256 hashes, in pipelines/wa/requirements.lock.
+# setup_env.sh - create the pinned Python toolchain in kiwi-tools/.venv (same as `uv sync --locked`) and check it.
+# Needs uv (https://docs.astral.sh/uv/). uv downloads CPython 3.13.16 (.python-version) and installs the exact
+# versions in uv.lock. check_env.py stops if any version differs from the one the disc checksums were made with.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PRADO="${PRADO:-$(cd "$REPO/.." && pwd)}"
-VENV="${VENV:-$PRADO/.venv-kiwi}"
+cd "$REPO"
 uv --version
-uv python install 3.13.16
-uv venv --clear --managed-python --python 3.13.16 "$VENV"
-VIRTUAL_ENV="$VENV" uv pip install --require-hashes -r "$REPO/pipelines/wa/requirements.lock"
-"$VENV/bin/python" "$REPO/pipelines/wa/steps/check_env.py"
+uv sync --locked
+.venv/bin/python pipelines/wa/steps/check_env.py

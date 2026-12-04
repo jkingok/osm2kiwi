@@ -6,9 +6,9 @@
 #     STAGE   = check factory osm assemble verify   (default: all, in order)
 #
 # Environment (all optional):
-#   PRADO   folder holding the inputs listed in pipelines/wa/inputs.sha256   (default: the folder above kiwi-tools)
-#   WORK    output folder; use a new, empty one for a clean rebuild    (default: $PRADO/rebuild_<profile name>)
-#   PYTHON  interpreter with the pinned packages                        (default: $PRADO/.venv-kiwi/bin/python)
+#   KIWI_WORK  work folder holding the inputs listed in pipelines/wa/inputs.sha256 (default: the folder above kiwi-tools)
+#   WORK    output folder; use a new, empty one for a clean rebuild    (default: $KIWI_WORK/rebuild_<profile name>)
+#   PYTHON  interpreter with the pinned packages                        (default: kiwi-tools/.venv/bin/python from `uv sync`)
 #   JOBS    parallel shard jobs for the map content step (1..3)         (default: 3)
 #
 # Stages
@@ -29,9 +29,10 @@ source "$PROFILE"
 : "${DISC:?}" "${VERSION_TEXT:?}" "${DATA_VERSION:?}" "${VOLUME_ID:?}" "${INDEXDAT_STAMP:?}" "${COVERAGE_TAG:?}"
 KEEP_DENSO_TAIL="${KEEP_DENSO_TAIL:-1}"; CANONICAL_CONTENT="${CANONICAL_CONTENT:-1}"
 SIZE_LIMIT="${SIZE_LIMIT:-dvd+r}"; ISO_NAME="${ISO_NAME:-WA_disc$DISC.iso}"; USE_MRWA="${USE_MRWA:-0}"
-PRADO="${PRADO:-$(cd "$REPO/.." && pwd)}"
+PRADO="${KIWI_WORK:-${PRADO:-$(cd "$REPO/.." && pwd)}}"; export KIWI_WORK="$PRADO"
 WORK="${WORK:-$PRADO/rebuild_$(basename "$PROFILE" .env)}"
-PYTHON="${PYTHON:-$PRADO/.venv-kiwi/bin/python}"
+PYTHON="${PYTHON:-$REPO/.venv/bin/python}"
+[ -x "$PYTHON" ] || PYTHON="$PRADO/.venv-kiwi/bin/python"   # older setups
 JOBS="${JOBS:-3}"
 S="$REPO/repro/steps"
 export PYTHONPATH="$REPO"
