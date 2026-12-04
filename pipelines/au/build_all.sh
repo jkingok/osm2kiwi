@@ -165,16 +165,14 @@ bbox_of() { py -c "import json,sys; b=json.load(open(sys.argv[1])); print('%.4f,
 
 street_region() {   # one regional shard of level 0: content, background caps, routable roads
   local r="$1" bb; bb=$(bbox_of "$r/boxes.json")
-  osmium extract -b "$bb" -s complete_ways "$PBF" -o "$r/area.osm.pbf" --overwrite >/dev/null 2>&1 \
-    || { echo "osmium-tool is needed for the street stage" >&2; return 1; }
   ( cd "$r"
     py "$N/osm_levels_au.py" boxes.json lv0_raw.json.gz 0
     py "$WS/canonical_content.py" lv0_raw.json.gz lv0_raw.json.gz
     py "$N/bgcap.py" lv0_raw.json.gz lv0.json.gz
-    NAMES=../names_L0.json.gz LOCALITIES=../localities.pkl STATES=../states.pkl EXTRA_PKL=../extra_links.pkl \
+    NAMES=../../names_L0.json.gz LOCALITIES=../../localities.pkl STATES=../../states.pkl EXTRA_PKL=../../extra_links.pkl \
+    LINKS_PKL=../../links.pkl \
     KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" \
-      py "$REPO/src/display/osm_l0_roads.py" area.osm.pbf boxes.json "$R/region_lookup.tsv" l0r.json.gz "$R/link_ids.tsv" "$bb"
-    rm -f area.osm.pbf )
+      py "$REPO/src/display/osm_l0_roads.py" "$PBF" boxes.json "$R/region_lookup.tsv" l0r.json.gz - "$bb" )
 }
 
 stage_street() {
@@ -182,7 +180,8 @@ stage_street() {
   fresh "$T"; link_extract "$T"
   ( cd "$T"
     py "$N/l0_split.py" "$B/au_boxes_L0.json" regions "${L0_STEP:-2.0}"
-    py "$REPO/src/display/osm_names.py" "$B/au_boxes_L0.json" names_L0.json.gz 0 )
+    py "$REPO/src/display/osm_names.py" "$B/au_boxes_L0.json" names_L0.json.gz 0
+    KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" py "$REPO/src/display/osm_l0_roads.py" --dump-links "$PBF" "$R/link_ids.tsv" links.pkl )
   local n=0
   for r in "$T"/regions/r*; do
     street_region "$r" > "$r.log" 2>&1 & n=$((n + 1))

@@ -433,8 +433,11 @@ def encode_frame(slots, refs, nav_ok, addr=None):
 def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
     t0 = time.time()
     if os.environ.get('EXTRA_PKL'):       # AU: precomputed by au_extra_links.py (saves ~6 GB)
-        links, rways = build_links(pbf, None if tsv in (None, '-') else tsv)
-        nr = len(links); del rways
+        if os.environ.get('LINKS_PKL'):    # AU shards: routable links of the whole extract, made once (--dump-links)
+            links = pickle.load(open(os.environ['LINKS_PKL'], 'rb'))
+        else:
+            links, rways = build_links(pbf, None if tsv in (None, '-') else tsv); del rways
+        nr = len(links)
         links += pickle.load(open(os.environ['EXTRA_PKL'], 'rb'))
     else:
         F = pickle.load(open('features.pkl', 'rb'))
@@ -672,4 +675,9 @@ def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
     print('%s: %d parcels, %d MultiLinks, %.1f MB road frames (%.0fs)' % (out_path, len(out), nml, tot / 1e6, time.time() - t0), file=sys.stderr)
 
 if __name__ == '__main__':
-    main(*sys.argv[1:5], *(sys.argv[5:7]))
+    if sys.argv[1] == '--dump-links':      # osm_l0_roads.py --dump-links PBF LINK_IDS.tsv OUT.pkl
+        links, _ = build_links(sys.argv[2], sys.argv[3])
+        pickle.dump(links, open(sys.argv[4], 'wb'), protocol=pickle.HIGHEST_PROTOCOL)
+        print('routable links', len(links), '->', sys.argv[4], file=sys.stderr)
+    else:
+        main(*sys.argv[1:5], *(sys.argv[5:7]))
