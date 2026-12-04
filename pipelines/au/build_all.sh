@@ -205,13 +205,16 @@ stage_assemble() {
        --l0-roads "$r/l0r.json.gz" --regions "$RL" "$bbx" | tail -1
   done
   log "assemble: REGION cut along the level-0 tiles (one route-planning region per tile), header region refs"
+  py "$REPO/src/display/kiwi_compact.py" "$A" "$D/ALLDATA_c1.KWI" --data-version "$DATA_VERSION"   # our parcels only
+  rm -f "$A"; A="$D/ALLDATA_c1.KWI"
   py "$REPO/src/display/l0_atoms.py" "$A" "$D/l0_atoms.pkl"
   py "$REPO/src/routing/osm_region.py" "$PBF" "$D/REGION.KWI" --no-corridors --tile-atoms "$D/l0_atoms.pkl" --tile-regions-out "$D/tile_regions.tsv"
   py "$WS/region_lookup.py" "$D/REGION.KWI" "$D/region_lookup.tsv"
   cp "$A" "$D/ALLDATA_work.KWI"
   py "$REPO/src/routing/region_refs.py" "$A" "$D/ALLDATA_work.KWI" --tiles "$D/tile_regions.tsv" --lookup "$D/region_lookup.tsv" --atoms "$D/l0_atoms.pkl"
-  py "$REPO/src/display/kiwi_compact.py" "$D/ALLDATA_work.KWI" "$D/ALLDATA.KWI" --data-version "$DATA_VERSION"
-  rm -f "$D/ALLDATA_work.KWI"
+  py "$REPO/src/display/kiwi_compact.py" "$D/ALLDATA_work.KWI" "$D/ALLDATA.KWI" --data-version "$DATA_VERSION" \
+     --keep-min-off "$(wc -c < "$A" | tr -d ' ')"                             # keep the parcels region_refs rewrote
+  rm -f "$D/ALLDATA_work.KWI" "$A"
   py "$REPO/src/disc/set_identity.py" indexdat "$I/set/INDEXDAT.KWI" "$D/INDEXDAT.KWI" --stamp "$INDEXDAT_STAMP"
   log "assemble: coverage pictures, image, audit, pre-burn gate"
   py "$REPO/pipelines/au/tools/gen_coverage_au.py" "$REF" "$L/final_lv3456.json.gz" "$B/au_boxes_L1-6.json" "$D/coverage" --tag "$COVERAGE_TAG"
