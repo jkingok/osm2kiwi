@@ -17,7 +17,7 @@ fix that went into Disc 5d (R26_V04), checked like [pipelines/wa](/pipelines/wa/
 | `levels` | L1-L6 content; national road order (pack11 road join); budgets; background caps; ABS-ranked labels spaced per car screen; L1-L4 name caps; L5 highways; L6 whole-country view; sea fill | `budget_au.py`, `bgcap.py`, `aucode_thin_screen.py`, [l5_roads.py](/src/display/l5_roads.py), **new**: `l6_view.py`, `sea_fill.py`, `namecap.py` | pack3/9/9b/10/11/12 |
 | `street` | L0 content in regional shards; L0 roads (routable, state in admin records, point and road-object caps, house numbers); de-integration of over-full slots | `osm_levels_au.py`, `osm_l0_roads_au.py`, `au_deintegrate.py` | pack3/5/6/7/11 |
 | `index` | G-NAF per state, OSM POIs, link snap, zones, POI re-snap, Australia-only zone layer | [src/index/](/src/index) | `au_v04au` |
-| `assemble` | ALLDATA (+ region refs), INDEXDAT, coverage pictures, ISO, audit (`CLEAN`), pre-burn gate | [kiwi_build_levels.py](/src/display/kiwi_build_levels.py), [region_refs.py](/src/routing/region_refs.py), [iso_build.py](/src/disc/iso_build.py) | Disc 5d image |
+| `assemble` | ALLDATA (+ region refs), INDEXDAT, coverage pictures, /ZSOURCE (sources by URL and sha256, the scripts at the build commit, the rebuild command; [zsource.py](/pipelines/au/steps/zsource.py)), ISO, audit (`CLEAN`), pre-burn gate | [kiwi_build_levels.py](/src/display/kiwi_build_levels.py), [region_refs.py](/src/routing/region_refs.py), [iso_build.py](/src/disc/iso_build.py) | Disc 5d image |
 | `verify` | checksums of every output | [verify_outputs.py](/pipelines/wa/steps/verify_outputs.py) | - |
 
 Principle: every cap is applied when content is generated, so no later patch rounds are needed; the pre-burn gate

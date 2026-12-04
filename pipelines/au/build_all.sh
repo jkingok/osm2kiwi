@@ -217,12 +217,17 @@ stage_assemble() {
   py "$REPO/pipelines/au/tools/gen_coverage_au.py" "$REF" "$L/final_lv3456.json.gz" "$B/au_boxes_L1-6.json" "$D/coverage" --tag "$COVERAGE_TAG"
   local cov=()
   while IFS= read -r f; do cov+=(--put "/${f#$D/coverage/}=$f"); done < <(find "$D/coverage/COVERAGE" -name '*.BMP' | LC_ALL=C sort)
+  log "assemble: /ZSOURCE (sources by URL and sha256, the scripts at this commit, the rebuild command)"
+  local ver zs=(); ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
+  py "$S/zsource.py" "$D/zsource" --version "$ver" --profile "$PROFILE" --inputs "$INPUTS" \
+     $([ "$USE_MRWA" = 1 ] && echo --mrwa) $([ "${ZSOURCE_COPY:-0}" = 1 ] && echo --copy --fit "${ZSOURCE_FIT:-0}")
+  while IFS= read -r l; do zs+=("$l"); done < "$D/zsource/puts.txt"
   py "$REPO/src/disc/iso_build.py" layout "$REF" -o "$D/layout_ref.json"
   py "$REPO/src/disc/set_identity.py" layout "$D/layout_ref.json" "$D/layout.json" --volume-id "$VOLUME_ID"
   py "$REPO/src/disc/iso_build.py" build "$D/layout.json" "$D/$ISO_NAME" \
      --put "/ALLDATA.KWI=$D/ALLDATA.KWI" --put "/REGION.KWI=$D/REGION.KWI" \
      --put-dir "/IDX=$I/set/IDX" --prune --put "/INDEXDAT.KWI=$D/INDEXDAT.KWI" \
-     "${cov[@]}" --version-text "$VERSION_TEXT" --size-limit "$SIZE_LIMIT"
+     "${cov[@]}" "${zs[@]}" --version-text "$VERSION_TEXT" --size-limit "$SIZE_LIMIT"
   py "$REPO/src/disc/iso_audit.py" "$D/$ISO_NAME" "$REF" --json "$D/audit.json"
   py "$REPO/src/disc/preburn_check.py" "$D/$ISO_NAME" "$REF" --skip-audit --no-disc-log --json "$D/preburn.json" \
      || { [ "${PREBURN_STRICT:-1}" = 1 ] && return 1; echo "preburn: not all checks pass (PREBURN_STRICT=0)"; }
