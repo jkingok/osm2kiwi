@@ -31,8 +31,8 @@ tiles.json
 tiles.js
 # factory-derived transcriptions (kept on the build machine only)
 .spec_ch11.txt
-idx/genre_menu.csv
-idx/zone_table.json
+src/index/genre_menu.csv
+src/index/zone_table.json
 # owner-manual derived (proprietary manual): local only
-docs/MANUAL_NOTES.md
-mock/nav_mock.html
+docs/history/MANUAL_NOTES.md
+src/preview/mock/nav_mock.html

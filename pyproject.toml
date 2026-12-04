@@ -1,0 +1,20 @@
+[project]
+name = "kiwi-tools"
+version = "0.5.0"
+description = "Build KIWI-format map discs for Denso DVD car navigation from open data (OpenStreetMap, G-NAF)."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy==2.5.3",
+    "shapely==2.2.0",
+    "osmium==4.3.2",
+    "protobuf==7.36.2",
+    "requests==2.34.2",
+    "pillow>=11.0",
+    "openpyxl>=3.1",
+]
+
+[tool.uv]
+# Not an installable package: the tools are scripts under src/ and pipelines/. `uv sync` builds the
+# environment; every script also carries PEP 723 metadata, so `uv run path/to/script.py` works on its own.
+package = false
