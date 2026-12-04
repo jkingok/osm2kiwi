@@ -34,7 +34,7 @@ WORK="${WORK:-$PRADO/rebuild_$(basename "$PROFILE" .env)}"
 PYTHON="${PYTHON:-$REPO/.venv/bin/python}"
 [ -x "$PYTHON" ] || PYTHON="$PRADO/.venv-kiwi/bin/python"   # older setups
 JOBS="${JOBS:-3}"
-S="$REPO/repro/steps"
+S="$REPO/pipelines/wa/steps"
 export PYTHONPATH="$REPO"
 
 PBF="$PRADO/western-australia-261124.osm.pbf"
