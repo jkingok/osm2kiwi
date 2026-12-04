@@ -1,0 +1,20 @@
+MAP DATA CREDITS
+================
+
+Address data:
+  Incorporates or developed using G-NAF (c) Geoscape Australia
+  licensed by the Commonwealth of Australia under the
+  Creative Commons Attribution 4.0 International licence (CC BY 4.0).
+  https://creativecommons.org/licenses/by/4.0/
+  Source: Open G-NAF, November 2026 release (GDA2020).
+  Geoscape Australia and the Commonwealth make no warranty as to the
+  accuracy or completeness of the data.
+
+Points of interest:
+  (c) OpenStreetMap contributors.
+  Data available under the Open Database License (ODbL 1.0).
+  https://www.openstreetmap.org/copyright
+  https://opendatacommons.org/licenses/odbl/1-0/
+  Extract: Geofabrik western-australia 2026-11-24.
+
+Coordinates are GDA2020 / WGS84.

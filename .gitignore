@@ -1,0 +1,38 @@
+# Code, docs and small metadata only. Proprietary disc data (Denso/TomTom files, ISOs, extracted
+# parcels, anything rendered or transcribed from a factory disc) must never be committed.
+# scripts/check_clean.sh enforces this; run it before every commit and before any push.
+__pycache__/
+*.pyc
+.DS_Store
+# disc data and images
+*.KWI
+*.kwi
+*.IDX
+*.idx
+*.iso
+*.ISO
+*.BIN
+*.DAT
+*.bmp
+*.BMP
+*.png
+*.bin
+# build outputs / big intermediates
+*.pkl
+*.npz
+*.gz
+*.zip
+*.pbf
+*.osm
+*.tar
+*.part_*
+layout*.json
+tiles.json
+tiles.js
+# factory-derived transcriptions (kept on the build machine only)
+.spec_ch11.txt
+idx/genre_menu.csv
+idx/zone_table.json
+# owner-manual derived (proprietary manual): local only
+docs/MANUAL_NOTES.md
+mock/nav_mock.html
