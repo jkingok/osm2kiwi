@@ -47,7 +47,7 @@ starts with the region-related data management frame). Actual structure:
    decode (region -> link/node) is the remaining routing build; file is open.
 
 ## REGION.KWI FULL DECODE (2026-11-27) — tools: [kiwi_route.py](/kiwi_route.py), [region_trim.py](/region_trim.py)
-Fully spec-conformant (KIWI v1.22 ch.9 Region Data Mgmt Frame + ch.10 Route Planning
+Fully spec-conformant ([KIWI v1.22](https://kiwi-w.org/documents_eng.html) ch.9 Region Data Mgmt Frame + ch.10 Route Planning
 Data Frame). Units: DSA as usual; region-table/frame sizes (BS) = 32-B logical sectors;
 offsets inside a frame (D) and SWS sizes = 2-B words; lat/lon = 24-bit sign-magnitude 1/8".
 

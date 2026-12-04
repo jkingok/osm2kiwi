@@ -7,7 +7,7 @@
 **Coordinate datum:** WGS84 (`METADATA.KWI → COOR::=WGS84`) — identical to OpenStreetMap, no reprojection
 **Character set:** ISO 8859‑1 / Latin‑1 (`METADATA.KWI → CHCD::=ISO 8859-1`)
 
-> Source: KIWI‑W Consortium, *Input for ISO Physical Storage Format*, V1.22. This document maps the spec onto the bytes observed on the target disc. Page refs below are the spec's own `chapter‑page` numbers.
+> Source: KIWI‑W Consortium, *Input for ISO Physical Storage Format*, V1.22 ([kiwi-w.org documents](https://kiwi-w.org/documents_eng.html); not redistributed here). This document maps the spec onto the bytes observed on the target disc. Page refs below are the spec's own `chapter‑page` numbers.
 
 ---
 

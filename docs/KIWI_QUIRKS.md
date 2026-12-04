@@ -4,7 +4,7 @@ Living document, started 2026-11-29. **Every thread appends here** when it finds
 a deviation from the spec or a firmware behaviour; keep one row per fact, with evidence and status.
 
 Spec referenced: KIWI-W Consortium, *Input for ISO Physical Storage Format*, document **V1.22, 30 May 2000**
-(not distributed with this repo). Section numbers are the spec's own. Byte-level map of the spec onto the disc:
+(from the KIWI-W Consortium: [kiwi-w.org documents](https://kiwi-w.org/documents_eng.html); not redistributed here). Section numbers are the spec's own. Byte-level map of the spec onto the disc:
 [`KIWI_format_map.md`](/KIWI_format_map.md). Disc results: [`DISC_LOG.md`](/DISC_LOG.md).
 
 Status legend:

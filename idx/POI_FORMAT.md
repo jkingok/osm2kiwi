@@ -1,6 +1,6 @@
 # POI index files (POIDT / POISR / ARGSR / ARSSR / ZNPOISRC)
 
-Notes from decoding the 2010 Prado disc (KIWI v1.22, ch. 11 "DCTR" index data).
+Notes from decoding the 2010 Prado disc ([KIWI v1.22](https://kiwi-w.org/documents_eng.html), ch. 11 "DCTR" index data).
 Tools: [`dctr_poi.py`](/idx/dctr_poi.py) (generic reader/encoder), [`poi.py`](/idx/poi.py) (decoder CLI), [`poi_write.py`](/idx/poi_write.py)
 (writer), [`poi_category_map.csv`](/idx/poi_category_map.csv) (OSM tag -> disc genre code).
 Everything is big-endian. **D** (offset) and **SWS** (size) values are 2-byte words.

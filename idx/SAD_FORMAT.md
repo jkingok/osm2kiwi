@@ -1,6 +1,6 @@
 # Street address search (SAD): ZNSADSRC / SADSRnnn / SADDTnnn
 
-These are KIWI v1.22 ch.11 "DCTR" index files, with the AU 2.30 extensions. The tools are
+These are [KIWI v1.22](https://kiwi-w.org/documents_eng.html) ch.11 "DCTR" index files, with the AU 2.30 extensions. The tools are
 [`dctr_sad.py`](/idx/dctr_sad.py) (a generic DCTF codec), [`sad.py`](/idx/sad.py) (the reader and checker) and [`sad_write.py`](/idx/sad_write.py)
 (the writer and self-test). All integers are big-endian. **D** is an offset in 2-byte words
 (SWS) and **SWS** is a size in 2-byte words. Every structure below has been checked

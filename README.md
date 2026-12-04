@@ -1,7 +1,7 @@
 # kiwi-tools
 
-Open tools for building map discs in the KIWI format (KIWI-W Consortium, *Input for ISO Physical Storage Format*,
-V1.22) for the Denso DVD navigation unit of a 2010 Toyota Land Cruiser Prado (Australia). Map content comes from
+Open tools for building map discs in the KIWI format ([KIWI-W Consortium](https://kiwi-w.org/), *Input for ISO Physical Storage Format*,
+V1.22, available from [kiwi-w.org](https://kiwi-w.org/documents_eng.html); not redistributed here) for the Denso DVD navigation unit of a 2010 Toyota Land Cruiser Prado (Australia). Map content comes from
 open data only: [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL),
 [G-NAF](https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf) addresses (CC BY 4.0) and
 [ABS](https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs-edition-3)

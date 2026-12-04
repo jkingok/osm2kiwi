@@ -1,6 +1,6 @@
 # Denso DCTR index data (IDX/*.IDX, INDEXDAT.KWI): format notes
 
-AU disc `2.30_AU`, created 2017-03-31, copyright "DENSO CORPORATION". Spec: KIWI v1.22 Chapter 11
+AU disc `2.30_AU`, created 2017-03-31, copyright "DENSO CORPORATION". Spec: [KIWI v1.22](https://kiwi-w.org/documents_eng.html) Chapter 11
 (`../.spec_ch11.txt`). Code here: [`dctr.py`](/idx/dctr.py) (library and INDEXDAT CLI), [`zones.py`](/idx/zones.py) (zone files),
 [`minor.py`](/idx/minor.py) (schema walker), [`dctf_scan.py`](/idx/dctf_scan.py) (quick DCTF scan), [`kiwi_idx.ksy`](/idx/kiwi_idx.ksy) (Kaitai: header and DCTF).
 
