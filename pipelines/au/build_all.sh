@@ -193,6 +193,22 @@ stage_street() {
     [ $((n % JOBS)) = 0 ] && wait
   done; wait
   for r in "$T"/regions/r[0-9]*/; do r="${r%/}"; [ -f "$r/l0r.json.gz" ] || { echo "street: $r failed, see $r.log" >&2; tail -5 "$r.log" >&2; return 1; }; done
+  log "street: parcels still over a factory maximum; integrated ones are split into one parcel per basic slot"
+  ( cd "$T/regions"; py "$N/l0_check.py" r[0-9]*/ --json ../l0_check.json | tail -1 )
+  py "$N/l0_deint_boxes.py" "$T/l0_check.json" "$B/au_boxes_L0.json" "$T/regions"
+  for db in "$T"/regions/r[0-9]*/deint_boxes.json; do
+    [ -f "$db" ] || continue; r=$(dirname "$db"); bb=$(bbox_of "$db")
+    ( cd "$r"
+      py "$N/osm_levels_au.py" deint_boxes.json deint_raw.json.gz 0
+      py "$WS/canonical_content.py" deint_raw.json.gz deint_raw.json.gz
+      py "$N/bgcap.py" deint_raw.json.gz deint_lv0.json.gz
+      py "$REPO/src/display/osm_names.py" deint_boxes.json deint_names.json.gz 0
+      NAMES=deint_names.json.gz LOCALITIES=../../localities.pkl STATES=../../states.pkl EXTRA_PKL=../../extra_links.pkl \
+      LINKS_PKL=../../links.pkl KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" \
+        py "$REPO/src/display/osm_l0_roads.py" "$PBF" deint_boxes.json "$R/region_lookup.tsv" deint_l0r.json.gz - "$bb" ) > "$r/deint.log" 2>&1
+  done
+  py -c "import json,gzip,glob,sys; d=[r for f in sorted(glob.glob(sys.argv[1]+'/regions/r*/deint_lv0.json.gz')) for r in json.load(gzip.open(f,'rt'))]; d and json.dump(d, gzip.open(sys.argv[1]+'/deint_lv0.json.gz','wt'))" "$T"
+  py -c "import json,gzip,glob,sys; d={}; [d.update(json.load(gzip.open(f,'rt'))) for f in sorted(glob.glob(sys.argv[1]+'/regions/r*/deint_l0r.json.gz'))]; json.dump(d, gzip.open(sys.argv[1]+'/deint_l0r.json.gz','wt'))" "$T"
 }
 
 stage_assemble() {
@@ -209,6 +225,9 @@ stage_assemble() {
     py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$r/lv0.json.gz" --append --names "$T/names_L0.json.gz" \
        --l0-roads "$r/l0r.json.gz" --regions "$RL" "$bbx" | tail -1
   done
+  if [ -s "$T/deint_lv0.json.gz" ]; then                                   # over-full integrated parcels, one per slot
+    py "$REPO/pipelines/au/tools/au_deintegrate.py" "$FB" "$A" "$T/deint_lv0.json.gz" "$T/deint_l0r.json.gz" "$RL" | tail -1
+  fi
   log "assemble: REGION cut along the level-0 tiles (one route-planning region per tile), header region refs"
   py "$REPO/src/display/kiwi_compact.py" "$A" "$D/ALLDATA_c1.KWI" --data-version "$DATA_VERSION"   # our parcels only
   rm -f "$A"; A="$D/ALLDATA_c1.KWI"
