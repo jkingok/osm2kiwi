@@ -202,6 +202,7 @@ stage_street() {
       py "$N/osm_levels_au.py" deint_boxes.json deint_raw.json.gz 0
       py "$WS/canonical_content.py" deint_raw.json.gz deint_raw.json.gz
       py "$N/bgcap.py" deint_raw.json.gz deint_lv0.json.gz
+      ln -sf ../../places.pkl places.pkl
       py "$REPO/src/display/osm_names.py" deint_boxes.json deint_names.json.gz 0
       NAMES=deint_names.json.gz LOCALITIES=../../localities.pkl STATES=../../states.pkl EXTRA_PKL=../../extra_links.pkl \
       LINKS_PKL=../../links.pkl KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" \
