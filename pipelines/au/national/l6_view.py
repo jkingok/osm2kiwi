@@ -27,8 +27,10 @@ import osm_levels_au as OL
 CAPITALS = ['SYDNEY', 'MELBOURNE', 'BRISBANE', 'PERTH', 'ADELAIDE', 'DARWIN', 'HOBART', 'CANBERRA']
 CAPITAL_ATTR = 49440          # name attribute word of the factory's L6 capital labels
 NAME_CODE = 14
-MIN_POP = int(os.environ.get('L6_MIN_POP', '20000'))
-POINT_BUDGET = int(os.environ.get('L6_POINTS', '300'))
+MIN_POP = int(os.environ.get('L6_MIN_POP', '15000'))
+K_NEAR = int(os.environ.get('L6_NEAR', '3'))          # every target joins its K nearest targets by road
+BG_CAP = int(7584 * 0.9)                               # L6 background frame: 90% of the factory maximum
+POINT_BUDGET = int(os.environ.get('L6_POINTS', '380'))   # factory L6 highways: about 380 points in 44 lines
 CODES = {3, 5}
 
 def km(a, b):
@@ -91,35 +93,53 @@ def main(boxes_path, safe_path, out_path, names_path):
         for m, t in tn.items():
             if m != nm and t in d: dist[(nm, m)] = d[t]
         prev_by[nm] = prev
-    parent = {nm: nm for nm in tn}
-    def find(a):
-        while parent[a] != a: parent[a] = parent[parent[a]]; a = parent[a]
-        return a
-    edges = sorted((w, a, b) for (a, b), w in dist.items() if a < b)
+    pairs = set()
+    for nm in tn:                                         # K nearest targets by road, plus every capital pair
+        near = sorted((w, m) for (a, m), w in dist.items() if a == nm)[:K_NEAR]
+        pairs.update(tuple(sorted((nm, m))) for _, m in near)
+    caps_in = [c for c in CAPITALS if c in tn]
+    pairs.update(tuple(sorted((a, b))) for i, a in enumerate(caps_in) for b in caps_in[i + 1:] if (a, b) in dist or (b, a) in dist)
     paths = []
-    for w, a, b in edges:
-        ra, rb = find(a), find(b)
-        if ra == rb: continue
-        parent[ra] = rb
+    for a, b in sorted(pairs):
+        if (a, b) not in dist: a, b = b, a
+        if (a, b) not in dist: continue
         u = tn[b]; seq = [u]; prev = prev_by[a]
         while u != tn[a]: u = prev[u]; seq.append(u)
         paths.append(seq)
     segs = {tuple(sorted((a, b))) for seq in paths for a, b in zip(seq, seq[1:])}
     merged = linemerge([LineString(s) for s in segs])
     lines = list(merged.geoms) if hasattr(merged, 'geoms') else [merged]
-    print('network: %d MST paths, %d merged lines, %.0f km' % (len(paths), len(lines), sum(km(*s) for s in segs)), file=sys.stderr)
+    print('network: %d paths, %d merged lines, %.0f km' % (len(paths), len(lines), sum(km(*s) for s in segs)), file=sys.stderr)
     # --- to the L6 grid within the point budget ---
-    B = sbox(*P['box']); tol = 2.0
+    B = sbox(*P['box'])
+    tol = float(os.environ.get('L6_TOL', '24'))          # grid units (~ the factory's L6 generalization)
+    cand = []
+    for g in sorted(lines, key=lambda g: -g.length):     # longest national lines first
+        for part in OL.parts(g.intersection(B)):
+            if part.geom_type == 'LineString':
+                cand += list(OL.grid_parts(OL.to_grid(part, P).simplify(tol), P, 'line'))
+    out = []; npts = 0
+    for pts in cand:                                       # keep lines in length order within the point budget
+        if len(pts) < 2 or npts + len(pts) > POINT_BUDGET: continue
+        out.append(pts); npts += len(pts)
+    # land and sea redrawn whole (the per-level budget drops the smallest chopped land pieces, which leaves notches)
+    import kiwi_build_levels as K
+    from shapely.ops import unary_union
+    land = pickle.load(open('wa_land.pkl', 'rb')).intersection(B)
+    borders = [b for b in rec['bg'] if b[0] == 6]                    # state border lines, kept
+    ltol = 4.0 * P['unit'][0]
     while True:
-        out = []
-        for g in lines:
-            for part in OL.parts(g.intersection(B)):
-                if part.geom_type == 'LineString':
-                    out += list(OL.grid_parts(OL.to_grid(part, P).simplify(tol), P, 'line'))
-        if sum(len(x) for x in out) <= POINT_BUDGET or tol > 500: break
-        tol *= 1.4
-    rec['bg'] = [b for b in rec['bg'] if b[1] != 0x0210] + ([[15, 0x0210, 4, out]] if out else [])
-    print('L6 highways: %d lines, %d points (tol %.1f grid units)' % (len(out), sum(len(x) for x in out), tol), file=sys.stderr)
+        polys = [g.buffer(0) for g in OL.parts(land.simplify(ltol, preserve_topology=False)) if g.geom_type == 'Polygon' and not g.is_empty]
+        polys = sorted(polys, key=lambda g: -g.area)[:12]
+        L_ = unary_union(polys)
+        lp = list(OL.grid_parts(OL.to_grid(L_, P), P, 'poly'))
+        sp = list(OL.grid_parts(OL.to_grid(B.difference(L_), P), P, 'poly'))
+        bg = [[16, 0x0132, 8, lp], [2, 0x0121, 8, sp]] + borders + ([[15, 0x0210, 4, out]] if out else [])
+        if len(K.bg_frame(bg)) <= BG_CAP or ltol > 200 * P['unit'][0]: break
+        ltol *= 1.5
+    rec['bg'] = bg
+    print('L6 highways: %d of %d lines, %d points (tol %.0f grid units)' % (len(out), len(cand), npts, tol), file=sys.stderr)
+    print('L6 land %d polygons, %d points; background frame %d B' % (len(lp), sum(len(x) for x in lp), len(K.bg_frame(bg))), file=sys.stderr)
     json.dump([rec], gzip.open(out_path, 'wt'), separators=(',', ':'))
     # --- capital labels ---
     names = []
