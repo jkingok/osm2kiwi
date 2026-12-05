@@ -43,7 +43,7 @@ def measure(shard):
         name = base64.b64decode(x.get('name', '')) if x.get('name') else b''
         try: bg = len(K.bg_frame(r.get('bg', []))) if r.get('bg') else 0
         except OverflowError: bg = 1 << 20
-        m = dict(key=k, shard=os.path.basename(shard), integrated=r.get('integrated', 0), road=len(road), bg=bg,
+        m = dict(key=k, shard=os.path.basename(os.path.normpath(shard)), integrated=r.get('integrated', 0), road=len(road), bg=bg,
                  name=len(name), parcel=100 + len(road) + bg + len(name))
         m['mls'], m['nodes'], m['pts'] = road_objects(road) if road else (0, 0, 0)
         m['over'] = [n for n, v in list(FMAX0.items()) + list(OMAX0.items()) if m[n] > v]
