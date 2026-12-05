@@ -27,8 +27,8 @@ import osm_levels_au as OL
 CAPITALS = ['SYDNEY', 'MELBOURNE', 'BRISBANE', 'PERTH', 'ADELAIDE', 'DARWIN', 'HOBART', 'CANBERRA']
 CAPITAL_ATTR = 49440          # name attribute word of the factory's L6 capital labels
 NAME_CODE = 14
-MIN_POP = int(os.environ.get('L6_MIN_POP', '15000'))
-K_NEAR = int(os.environ.get('L6_NEAR', '3'))          # every target joins its K nearest targets by road
+MIN_POP = int(os.environ.get('L6_MIN_POP', '20000'))
+K_NEAR = int(os.environ.get('L6_NEAR', '2'))          # every target joins its K nearest targets by road
 BG_CAP = int(7584 * 0.9)                               # L6 background frame: 90% of the factory maximum
 POINT_BUDGET = int(os.environ.get('L6_POINTS', '380'))   # factory L6 highways: about 380 points in 44 lines
 CODES = {3, 5}
@@ -125,17 +125,27 @@ def main(boxes_path, safe_path, out_path, names_path):
     # land and sea redrawn whole (the per-level budget drops the smallest chopped land pieces, which leaves notches)
     import kiwi_build_levels as K
     from shapely.ops import unary_union
-    land = pickle.load(open('wa_land.pkl', 'rb')).intersection(B)
+    # land = the union of the state polygons: at this scale they are the coastline, and unlike the coastline-built
+    # land they have no gaps where the OSM coastline is open
+    land = unary_union([g for n, g in pickle.load(open('states.pkl', 'rb'))]).buffer(0.02).buffer(-0.02).intersection(B)
+    land = sorted([g for g in OL.parts(land) if g.geom_type == 'Polygon'], key=lambda g: -g.area)
     borders = [b for b in rec['bg'] if b[0] == 6]                    # state border lines, kept
-    ltol = 4.0 * P['unit'][0]
+    ltol = float(os.environ.get('L6_LAND_TOL', '0.12'))               # degrees
     while True:
-        polys = [g.buffer(0) for g in OL.parts(land.simplify(ltol, preserve_topology=False)) if g.geom_type == 'Polygon' and not g.is_empty]
-        polys = sorted(polys, key=lambda g: -g.area)[:12]
+        polys = [g.simplify(ltol, preserve_topology=False) for g in land[:8]]
+        polys = [g.buffer(0) for g in polys if not g.is_empty and g.area > 0.02]
         L_ = unary_union(polys)
         lp = list(OL.grid_parts(OL.to_grid(L_, P), P, 'poly'))
-        sp = list(OL.grid_parts(OL.to_grid(B.difference(L_), P), P, 'poly'))
+        seag = OL.to_grid(B.difference(L_), P).buffer(0); sp = []
+        for q in OL.parts(seag):                      # hole-free pieces, each grown 2 units over its cut lines (never
+            for h in OL.split_holes(q):               # onto land) so the pieces overlap instead of leaving seams
+                h2 = h.buffer(2, join_style=2).intersection(seag)
+                for h3 in OL.parts(h2):
+                    if h3.geom_type == 'Polygon' and not h3.interiors and h3.area >= OL.MIN_AREA[6]:
+                        pts = OL.ring_pts(h3.exterior.coords)
+                        if len(pts) >= 4: sp.append(pts)
         bg = [[16, 0x0132, 8, lp], [2, 0x0121, 8, sp]] + borders + ([[15, 0x0210, 4, out]] if out else [])
-        if len(K.bg_frame(bg)) <= BG_CAP or ltol > 200 * P['unit'][0]: break
+        if len(K.bg_frame(bg)) <= BG_CAP or ltol > 3: break
         ltol *= 1.5
     rec['bg'] = bg
     print('L6 highways: %d of %d lines, %d points (tol %.0f grid units)' % (len(out), len(cand), npts, tol), file=sys.stderr)
