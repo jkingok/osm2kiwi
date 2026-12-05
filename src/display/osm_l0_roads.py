@@ -349,7 +349,29 @@ def name_rec(txt, head):
     rec = head + P2(len(t) // 2) + t
     return P2((len(rec) + 2) // 2) + rec
 
+NAME_CAP = int(os.environ.get('NAME_CAP_L0', '14196'))   # 90% of the factory L0 name frame maximum (15,774 B)
+
 def name_frame(labels, admins, streets):
+    """L0 name frame within NAME_CAP: drawn road labels are dropped first as repeats (same text: the first kept), then
+    from the end of the list; the hidden admin (A=) and street (1=) records that addresses point at always stay."""
+    fr = name_frame_all(labels, admins, streets)
+    if len(fr[0]) <= NAME_CAP: return fr
+    seen = set(); keep = []
+    for lb in labels:
+        if lb[0] == 2 and lb[4] in seen: continue
+        seen.add(lb[4]); keep.append(lb)
+    fr = name_frame_all(keep, admins, streets)
+    while len(fr[0]) > NAME_CAP and any(lb[0] == 2 for lb in keep):
+        drop = max(i for i, lb in enumerate(keep) if lb[0] == 2)
+        n = max(1, (len(fr[0]) - NAME_CAP) // 40)             # about one label per 40 bytes over
+        for _ in range(n):
+            idx = [i for i, lb in enumerate(keep) if lb[0] == 2]
+            if not idx: break
+            keep.pop(idx[-1])
+        fr = name_frame_all(keep, admins, streets)
+    return fr
+
+def name_frame_all(labels, admins, streets):
     """L0 name frame: drawn road labels (code 2) + hidden admin (code 14) and street (code 2)
     records. Returns (frame bytes, {admin: D}, {street: D})."""
     hid = P2(HIDDEN[0]) + P2(HIDDEN[1]) + P2(HIDDEN[2]) + P2(0xffff) + P2(0)
@@ -597,6 +619,11 @@ def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
                 for dc in list(by):
                     by[dc] = [m for m in by[dc] if id(m) in keep]
                     if not by[dc]: del by[dc]
+            if tot()[2] > POINT_BUDGET:          # last resort: shape points of navigable links too (geometry only:
+                for tol in (6, 12, 25, 50):       # nodes, link IDs and attributes are untouched)
+                    for m in allm: resimplify(m['nodes'], tol)
+                    dropped['navigable simplified tol %d' % tol] += 1
+                    if tot()[2] <= POINT_BUDGET: break
             if any(v > c for v, c in zip(tot(), (ML_BUDGET, NODE_BUDGET, POINT_BUDGET))):
                 print('  parcel %s still over object budget %s (navigable only)' % (P['key'], tot()), file=sys.stderr)
         for dc in DROP_ORDER:
