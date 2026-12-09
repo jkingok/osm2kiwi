@@ -166,3 +166,17 @@ IDX = au_v04au (5c). Audit CLEAN; preburn only the known road-objects fail.
 Car checklist: Thornlie Square Pharmacy from Parklands routes; BP Karnup routes; a WA address and an NSW address each
 preview and route; state picker shows 7 states with NSW default; plus the 5c checks (Near Here, cities near me) and a
 long route (Perth-Mandurah) to confirm routing is unchanged.
+
+## Disc 5e candidate: R26_V04, data version 26/12/04/05, from one command (not burned)
+`AU_R26_V04_osm.iso` (sha256 04404c094aa3fc18730a1a0514598641090cd41ba59086916fc787c57f172c65, 2,274,263,040 B), built from
+scratch by [pipelines/au/build_all.sh](/pipelines/au/build_all.sh) with
+[pipelines/au/discs/au_r26_v04.env](/pipelines/au/discs/au_r26_v04.env): OpenStreetMap Australia 2026-11-27 conflated with Main
+Roads WA open data, G-NAF November 2026, ABS 2021, in a clean clone with uv. Same fixes as Disc 5d, applied while the content is
+generated instead of patched afterwards: real state in street-level suburb records, sea in every open-ocean tile, L5 highways,
+whole-country view rebuilt (connected highways, 8 capitals), labels spaced per car screen with ABS ranking, background / name /
+road-object caps, the four over-full merged Melbourne tiles split per basic slot, tile-aligned REGION, POIs re-snapped to
+route-planning links, Australia-only index, /ZSOURCE (sources by URL and sha256, scripts at the build commit).
+Audit CLEAN. Pre-burn: all pass except road objects in the two known Melbourne street tiles (as Disc 4/5d): Footscray
+144.906-144.938 E, 37.771-37.750 S (1,014 MultiLinks vs 919) and Deer Park 144.719-144.750 E, 37.708-37.688 S (924).
+Car checklist: the Disc 5d list, plus the whole-country view (zoom fully out: highways joined, 8 capitals), a Main Roads WA
+speed or name change on a WA road, and the two Melbourne tiles at 100-400 m.
