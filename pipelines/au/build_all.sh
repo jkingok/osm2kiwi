@@ -263,9 +263,10 @@ stage_assemble() {
 }
 
 stage_verify() {
-  log "verify: outputs against ${EXPECTED:-<none>}"
-  [ -n "${EXPECTED:-}" ] || { echo "profile has no EXPECTED file yet: record one with pipelines/wa/steps/hash_outputs.py $WORK" >&2; exit 1; }
-  py "$WS/verify_outputs.py" "$WORK" "$REPO/$EXPECTED"
+  local exp="${EXPECTED_FILE:-${EXPECTED:+$REPO/$EXPECTED}}"     # EXPECTED_FILE (any path) overrides the profile's EXPECTED
+  log "verify: outputs against ${exp:-<none>}"
+  [ -n "$exp" ] || { echo "no expected checksums: set EXPECTED in the profile or EXPECTED_FILE" >&2; exit 1; }
+  py "$WS/verify_outputs.py" "$WORK" "$exp"
 }
 
 STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(check factory conflate routing extract levels index street assemble verify)
