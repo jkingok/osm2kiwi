@@ -8,9 +8,9 @@ and compare it with the image.
 **macOS** (built-in tools only):
 ```sh
 cd ~/kiwi-work
-kiwi-tools/scripts/burn_dvdr_mac.sh rebuild_disc2/iso/WA_R26_V01_disc2.iso          # checks only
-kiwi-tools/scripts/burn_dvdr_mac.sh rebuild_disc2/iso/WA_R26_V01_disc2.iso --test   # optional: simulated burn, disc stays blank
-kiwi-tools/scripts/burn_dvdr_mac.sh rebuild_disc2/iso/WA_R26_V01_disc2.iso --go     # burn
+kiwi-tools/scripts/burn_dvdr_mac.sh build_au_r26_v04/disc/AU_R26_V04_osm.iso          # checks only
+kiwi-tools/scripts/burn_dvdr_mac.sh build_au_r26_v04/disc/AU_R26_V04_osm.iso --test   # optional: simulated burn, disc stays blank
+kiwi-tools/scripts/burn_dvdr_mac.sh build_au_r26_v04/disc/AU_R26_V04_osm.iso --go     # burn
 ```
 **Linux** (`sudo apt install growisofs dvd+rw-tools`, and be in the `cdrom` group):
 ```sh

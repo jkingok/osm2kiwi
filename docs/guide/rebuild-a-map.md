@@ -1,74 +1,84 @@
 # Rebuild a published map
 
-> **Status (2026-12-04): draft.** The one-command build below runs end to end, but it still produces the first
-> (Disc 1 era) Western Australia map: the size budgets and label rules added for later discs are not in it yet, so
-> its pre-burn gate fails and no checksums are published for it. Do not burn its output. The Australia build is
-> being turned into the same kind of command.
+This walkthrough rebuilds the published Australia map disc (Disc 5e, version R26_V04) from public data and your own
+factory disc with one command, then checks the result against the checksums recorded in this repo. If the last step
+says `0 bad`, your disc image is identical, byte for byte, to the published one.
 
-This walkthrough rebuilds the published Western Australia map disc from pinned inputs with one command, and checks
-every intermediate file and the final image against the checksums recorded in this repo. If the last line says
-`0 bad`, your disc image is identical, byte for byte, to the published one. It takes about 30 minutes on a recent
-laptop and needs no network once the inputs are downloaded.
+| | |
+|---|---|
+| Time | about 3 hours on a recent Apple-silicon laptop (search index about 1 hour, street level about 1 hour) |
+| Memory | 24 GB recommended (`JOBS=2` works with 16 GB, slower) |
+| Disk | about 60 GB free during the build; the finished image is 2.3 GB |
+| Network | only for the downloads in step 3 and for uv in step 4 |
 
-## 1. Install uv and git (once)
-- uv: follow [the uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
-  (macOS and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`, then open a new terminal).
-- git: macOS `xcode-select --install`; Ubuntu `sudo apt install git`.
+## 1. Install the tools (once)
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) (macOS and Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`,
+  then open a new terminal).
+- git and osmium-tool: macOS with [Homebrew](https://brew.sh/): `brew install git osmium-tool`;
+  Ubuntu: `sudo apt install git osmium-tool`.
 
 ## 2. Make a work folder and get the code
 ```sh
 mkdir -p ~/kiwi-work && cd ~/kiwi-work
 git clone <repository URL> kiwi-tools
+git -C kiwi-tools checkout disc5e          # the exact code the published disc was built with
 ```
-Everything below runs from `~/kiwi-work`. Use any folder you like; the scripts find it because it holds `kiwi-tools/`.
+Everything below runs from `~/kiwi-work`. Any folder works; the scripts find it because it holds `kiwi-tools/`.
 
-## 3. Put the three inputs in the work folder
-| File | Where from |
+## 3. Put the inputs in the work folder
+| Put it at | Where from |
 |---|---|
-| `464210-2900 Aus 24 NZ 13.iso` | Your factory disc: [docs/guide/factory-disc.md](/docs/guide/factory-disc.md) |
-| `western-australia-261124.osm.pbf` (116,536,776 bytes) | The OpenStreetMap extract of Western Australia from 24 November 2026 ([Geofabrik](https://download.geofabrik.de/australia-oceania/australia.html)). Geofabrik keeps only recent days, so keep your copy |
-| `g-naf_nov26_allstates_gda2020_psv_120.zip` (1,729,231,139 bytes) | [G-NAF](https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf), November 2026 release, GDA2020, PSV format |
+| `464210-2900 Aus 24 NZ 13.iso` | your factory disc: [factory-disc.md](/docs/guide/factory-disc.md) |
+| `australia-261127.osm.pbf` | OpenStreetMap Australia, 27 November 2026 ([Geofabrik](https://download.geofabrik.de/australia-oceania/australia.html); keeps only recent days, so keep your copy) |
+| `g-naf_nov26_allstates_gda2020_psv_120.zip` | [G-NAF](https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf), November 2026, GDA2020, PSV |
+| `opendata/abs/2021_GCP_SAL_for_AUS_short-header.zip`, `opendata/abs/2021_GCP_LGA_for_AUS_short-header.zip` | [ABS Census 2021 DataPacks](https://www.abs.gov.au/census/find-census-data/datapacks), General Community Profile, Suburbs and Localities / Local Government Areas, all of Australia |
+| `opendata/mrwa/` (26 files) | Main Roads WA open data: the files, URLs and checksums are listed in [pipelines/au/sources/mrwa_manifest.tsv](/pipelines/au/sources/mrwa_manifest.tsv) |
 
-Check them (macOS: `shasum -a 256 -c`; Linux: `sha256sum -c`):
+Check them (macOS `shasum -a 256 -c`, Linux `sha256sum -c`); every line must say `OK`:
 ```sh
-shasum -a 256 -c kiwi-tools/pipelines/wa/inputs.sha256
+shasum -a 256 -c kiwi-tools/pipelines/au/inputs.sha256
+(cd opendata/mrwa && shasum -a 256 -c ../../kiwi-tools/pipelines/wa/mrwa.sha256)
 ```
-All three must say `OK`.
 
 ## 4. Set up Python (once)
 ```sh
-kiwi-tools/pipelines/wa/setup_env.sh
+(cd kiwi-tools && uv sync --locked)
 ```
-uv downloads Python 3.13.16 and the exact package versions in [uv.lock](/uv.lock) into `kiwi-tools/.venv`, then
-prints the versions. It stops if anything differs from the versions the checksums were made with.
+uv downloads Python 3.13.16 and the exact package versions in [uv.lock](/uv.lock) into `kiwi-tools/.venv`.
 
 ## 5. Build
 ```sh
-kiwi-tools/pipelines/wa/build_all.sh pipelines/wa/discs/disc2.env
+kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env
 ```
-Everything goes into `~/kiwi-work/rebuild_disc2/`. The stages, in order:
+Everything goes into `~/kiwi-work/build_au_r26_v04/`. The stages, in order (each one can be run alone by naming it
+after the profile, for example `... au_r26_v04.env assemble`):
 
 | Stage | What it does |
 |---|---|
-| `check` | checksums of the inputs, Python and package versions |
-| `factory` | copies the template files from your factory disc image and checks them |
-| `osm` | open data only: road network and routing, all seven map scales, names, addresses, points of interest |
-| `assemble` | the map file (ALLDATA.KWI), the search index, coverage pictures, the disc image, then two checks: no factory map content left (`CLEAN`) and the pre-burn structure checks |
-| `verify` | compares every output with [pipelines/wa/discs/disc2.sha256](/pipelines/wa/discs/disc2.sha256) |
+| `check` | input checksums, Python and package versions |
+| `factory` | copies the template files from your factory disc image; lists the disc's map tiles |
+| `conflate` | merges Main Roads WA speed limits, names and road data into the OpenStreetMap extract |
+| `routing` | road link numbers and the route-planning network |
+| `extract` | roads, coast, land, state borders, buildings, places, suburbs, ABS populations |
+| `levels` | the six zoomed-out map levels, with size budgets, label spacing, highways and the whole-country view |
+| `index` | address (G-NAF) and point-of-interest search for every state |
+| `street` | street level in about 400 regional pieces; dense merged tiles are split |
+| `assemble` | the map file, route-planning regions cut along the street tiles, search index, coverage pictures, `/ZSOURCE`, the disc image, then two checks: no factory map content left (`CLEAN`) and the pre-burn structure checks |
 
-## 6. Success looks like
+If a stage stops, fix the cause and run it again; `RESUME=1` keeps the finished street-level pieces.
+
+## 6. Check the result
+```sh
+git -C kiwi-tools show main:pipelines/au/discs/au_r26_v04.sha256 > disc5e.sha256
+kiwi-tools/.venv/bin/python kiwi-tools/pipelines/wa/steps/verify_outputs.py build_au_r26_v04 disc5e.sha256
 ```
-OK       iso/WA_R26_V01_disc2.iso
-NN checked, 0 bad
-```
-The disc image is `rebuild_disc2/iso/WA_R26_V01_disc2.iso`. Next: [preview it](/docs/guide/preview.md), then
-[burn and check it](/docs/guide/burning.md).
+Success ends with `0 bad`. The disc image is `build_au_r26_v04/disc/AU_R26_V04_osm.iso` (sha256 `04404c09…2c65`).
 
-## If something differs
-`verify` lists every file in build order; look at the first one marked `DIFFERS`.
-- `check` failed: an input is wrong or damaged; download or copy it again.
-- `toolchain mismatch`: run `setup_env.sh` again and do not install packages into `.venv` by hand.
-- Otherwise make sure `git -C kiwi-tools status` shows no changes and you used a new, empty output folder
-  (`WORK=~/kiwi-work/rebuild_try2 kiwi-tools/pipelines/wa/build_all.sh ...`).
+The pre-burn check reports two known street tiles in Melbourne over the factory road-object maximum (Footscray and Deer
+Park); Disc 4 and Disc 5 carried the same tiles without trouble. Every other check passes.
 
-More detail on the pipeline, and how it is kept deterministic: [pipelines/wa/README.md](/pipelines/wa/README.md).
+Next: [preview it](/docs/guide/preview.md), then [burn and check it](/docs/guide/burning.md).
+
+## Western Australia only
+[pipelines/wa/](/pipelines/wa/README.md) builds a Western Australia disc in about 30 minutes, but it still produces the
+first (Disc 1 era) map without the later size budgets, so its pre-burn check fails. Use the Australia build above.

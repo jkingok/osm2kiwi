@@ -2,8 +2,7 @@
 
 Goal: one command, `pipelines/au/build_all.sh PROFILE [STAGE...]`, that turns public data (OpenStreetMap Australia,
 optionally conflated with Main Roads WA open data, G-NAF, ABS) plus your own factory disc into a car disc with every
-fix that went into Disc 5d (R26_V04), checked like [pipelines/wa](/pipelines/wa/README.md). Status: **in progress**
-(2026-12-04). Discs 4 and 5 were made with the step scripts kept in this folder for the record (`patch*.sh`,
+fix that went into Disc 5d (R26_V04), checked like [pipelines/wa](/pipelines/wa/README.md). Status: **working** (Disc 5e, tag `disc5e`; walkthrough: [rebuild-a-map.md](/docs/guide/rebuild-a-map.md)). Discs 4 and 5 were made with the step scripts kept in this folder for the record (`patch*.sh`,
 `assemble_*.sh`, `disc5d/`); the new pipeline replaces them.
 
 ## Stages (design)

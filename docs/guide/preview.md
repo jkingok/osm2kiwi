@@ -6,7 +6,7 @@ was made from:
 
 ```sh
 cd ~/kiwi-work
-kiwi-tools/scripts/make_mock.sh rebuild_disc2/display/ALLDATA.KWI WA_disc2      # -> mock/WA_disc2/, mock/latest
+kiwi-tools/scripts/make_mock.sh build_au_r26_v04/disc/ALLDATA.KWI disc5e      # -> mock/disc5e/, mock/latest
 python3 -m http.server 8765                                                      # leave running
 ```
 Open <http://127.0.0.1:8765/mock/latest/>. Tiles cover all of Australia at the wide scales and Perth at the street

@@ -20,8 +20,8 @@ which you supply and which never leaves your computer.
 - To put a map in the car: a DVD writer and blank DVD-R discs.
 
 ## Walkthroughs
-1. **[Rebuild a published map](/docs/guide/rebuild-a-map.md)**: one command turns the pinned inputs into a disc image and
-   checks every file against recorded checksums. Start here; it also proves your setup works.
+1. **[Rebuild a published map](/docs/guide/rebuild-a-map.md)**: one command turns the pinned inputs into the published
+   Australia disc and checks it against recorded checksums. Start here; it also proves your setup works.
 2. **[Make a new map](/docs/guide/make-a-new-map.md)**: newer OpenStreetMap data, another area, or your own changes,
    through to a tested disc.
 3. **[Burn and check a disc](/docs/guide/burning.md)**, and preview a build on your computer first with the
