@@ -591,12 +591,12 @@ def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
         if LEVEL == 0 and HN and fsize() > ROAD_BUDGET:
             HN_ON = False; dropped['house numbers off'] += 1       # numbers go before any geometry
         if LEVEL == 0 and fsize() > ROAD_BUDGET:
-            cand = sorted(((DROP_ORDER.index(dc), bool(m['attr'] & 0x80), ml_size(m['nodes']), dc, id(m))
+            cand = sorted(((DROP_ORDER.index(dc), bool(m['attr'] & 0x80), ml_size(m['nodes']), dc, m['A'], m['B'], id(m))   # link IDs break ties (id() alone made the build non-deterministic)
                            for dc in DROP_ORDER if dc in by for m in by[dc] if not m['attr'] & 0x80))
             # never a navigable MultiLink (routing freeze, the owner 2026-11-28): the background
             # frame shrinks instead (kiwi_build_levels PARCEL_CAP)
             gone = set(); total = fsize()
-            for _, _, sz, dc, mid in cand:
+            for _, _, sz, dc, _, _, mid in cand:
                 if total <= ROAD_BUDGET: break
                 gone.add(mid); total -= sz; dropped['ml %d' % dc] += 1
             for dc in list(by):
