@@ -20,7 +20,7 @@ says `0 bad`, your disc image is identical, byte for byte, to the published one.
 ## 2. Make a work folder and get the code
 ```sh
 mkdir -p ~/kiwi-work && cd ~/kiwi-work
-git clone <repository URL> kiwi-tools
+git clone git@github.com:jkingok/osm2kiwi-internal.git kiwi-tools
 git -C kiwi-tools checkout disc5f          # the exact code the published disc was built with
 ```
 Everything below runs from `~/kiwi-work`. Any folder works; the scripts find it because it holds `kiwi-tools/`.
