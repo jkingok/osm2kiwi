@@ -180,3 +180,9 @@ Audit CLEAN. Pre-burn: all pass except road objects in the two known Melbourne s
 144.906-144.938 E, 37.771-37.750 S (1,014 MultiLinks vs 919) and Deer Park 144.719-144.750 E, 37.708-37.688 S (924).
 Car checklist: the Disc 5d list, plus the whole-country view (zoom fully out: highways joined, 8 capitals), a Main Roads WA
 speed or name change on a WA road, and the two Melbourne tiles at 100-400 m.
+
+## Disc 5f candidate: R26_V04, data version 26/12/04/05 (not burned) - supersedes 5e
+`AU_R26_V04_osm.iso` sha256 5f628fe6db19002fd681098c32fa1d72d658fd54ceb7ddc93fe5fe23a23de182, tag `disc5f`. Same as 5e
+except a deterministic tie-break when street tiles drop minor non-routable lines (5e broke ties by memory address, so a
+few dense tiles differed between runs). Two clean builds from scratch on one machine are byte-identical (all 82 recorded
+outputs, pipelines/au/discs/au_r26_v04.sha256). Audit CLEAN; pre-burn: only the two known Melbourne tiles. Car checklist = 5e.

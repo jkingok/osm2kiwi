@@ -1,6 +1,6 @@
 # Rebuild a published map
 
-This walkthrough rebuilds the published Australia map disc (Disc 5e, version R26_V04) from public data and your own
+This walkthrough rebuilds the published Australia map disc (Disc 5f, version R26_V04) from public data and your own
 factory disc with one command, then checks the result against the checksums recorded in this repo. If the last step
 says `0 bad`, your disc image is identical, byte for byte, to the published one.
 
@@ -21,7 +21,7 @@ says `0 bad`, your disc image is identical, byte for byte, to the published one.
 ```sh
 mkdir -p ~/kiwi-work && cd ~/kiwi-work
 git clone <repository URL> kiwi-tools
-git -C kiwi-tools checkout disc5e          # the exact code the published disc was built with
+git -C kiwi-tools checkout disc5f          # the exact code the published disc was built with
 ```
 Everything below runs from `~/kiwi-work`. Any folder works; the scripts find it because it holds `kiwi-tools/`.
 
@@ -69,10 +69,10 @@ If a stage stops, fix the cause and run it again; `RESUME=1` keeps the finished 
 
 ## 6. Check the result
 ```sh
-git -C kiwi-tools show main:pipelines/au/discs/au_r26_v04.sha256 > disc5e.sha256
-kiwi-tools/.venv/bin/python kiwi-tools/pipelines/wa/steps/verify_outputs.py build_au_r26_v04 disc5e.sha256
+git -C kiwi-tools show main:pipelines/au/discs/au_r26_v04.sha256 > disc5f.sha256
+kiwi-tools/.venv/bin/python kiwi-tools/pipelines/wa/steps/verify_outputs.py build_au_r26_v04 disc5f.sha256
 ```
-Success ends with `0 bad`. The disc image is `build_au_r26_v04/disc/AU_R26_V04_osm.iso` (sha256 `04404c09…2c65`).
+Success ends with `0 bad`. The disc image is `build_au_r26_v04/disc/AU_R26_V04_osm.iso` (sha256 `5f628fe6…e182`).
 
 The pre-burn check reports two known street tiles in Melbourne over the factory road-object maximum (Footscray and Deer
 Park); Disc 4 and Disc 5 carried the same tiles without trouble. Every other check passes.
