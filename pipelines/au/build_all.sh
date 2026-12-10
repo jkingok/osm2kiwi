@@ -3,7 +3,7 @@
 #
 #   pipelines/au/build_all.sh PROFILE [STAGE...]
 #     PROFILE = a disc profile, e.g. pipelines/au/discs/disc6.env (or discs/test_perth.env for a small test area)
-#     STAGE   = check factory conflate routing extract levels index street assemble verify (default: all, in order)
+#     STAGE   = fetch check factory conflate routing extract levels index street assemble verify (default: all, in order)
 #
 # Environment (all optional):
 #   KIWI_WORK  work folder holding the inputs listed in the profile's INPUTS file (default: the folder above kiwi-tools)
@@ -48,11 +48,16 @@ py()  { "$PYTHON" "$@"; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 fresh() { rm -rf "$1"; mkdir -p "$1"; }
 
+stage_fetch() {
+  log "fetch: public inputs (everything except your factory disc image), checked against ${INPUTS#$REPO/}"
+  py "$S/fetch_inputs.py" "$KIWI_WORK" --inputs "$INPUTS" $([ "$USE_MRWA" = 1 ] && echo --mrwa) ${MIRROR:+--mirror "$MIRROR"}
+}
+
 stage_check() {
   log "check: inputs (${INPUTS#$REPO/}) and toolchain"
   (cd "$KIWI_WORK" && sha -c "$INPUTS")
   if [ "$USE_MRWA" = 1 ]; then
-    (cd "$MRWA_DIR" && sha -c "$REPO/pipelines/wa/mrwa.sha256")
+    (cd "$MRWA_DIR" && sha -c "$REPO/${MRWA_SHA:-pipelines/wa/mrwa.sha256}")
     command -v osmium >/dev/null || { echo "USE_MRWA=1 needs osmium-tool (brew/apt install osmium-tool)" >&2; exit 2; }
   fi
   py "$WS/check_env.py"
@@ -269,7 +274,7 @@ stage_verify() {
   py "$WS/verify_outputs.py" "$WORK" "$exp"
 }
 
-STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(check factory conflate routing extract levels index street assemble verify)
+STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(fetch check factory conflate routing extract levels index street assemble verify)
 mkdir -p "$WORK"
 log "kiwi-tools $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')  profile=$(basename "$PROFILE") (disc $DISC, $VERSION_TEXT)  bbox=$BBOX  mrwa=$USE_MRWA  WORK=$WORK"
 for s in "${STAGES[@]}"; do

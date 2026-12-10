@@ -6,19 +6,17 @@ your setup produces identical output.
 A new map is a new **profile**: a small text file that names the inputs and fixes every version string, so the same
 profile always rebuilds the same disc. The steps below make an Australia disc from newer data.
 
-## 1. Get newer data
-Download the current Australia extract from [Geofabrik](https://download.geofabrik.de/australia-oceania/australia.html)
-into the work folder with a dated name, for example `australia-270115.osm.pbf`. Keep the file: the profile is tied to its
-exact bytes. Newer [G-NAF](https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf) and Main Roads WA files
-work the same way (update [pipelines/au/sources/](/pipelines/au/sources) so `/ZSOURCE` lists them).
-
-## 2. Record the inputs
+## 1. Get the current data, and record it
 ```sh
 cd ~/kiwi-work
-shasum -a 256 "464210-2900 Aus 24 NZ 13.iso" australia-270115.osm.pbf g-naf_nov26_allstates_gda2020_psv_120.zip \
-  opendata/abs/2021_GCP_SAL_for_AUS_short-header.zip opendata/abs/2021_GCP_LGA_for_AUS_short-header.zip \
-  > kiwi-tools/pipelines/au/discs/mymap.inputs.sha256
+kiwi-tools/.venv/bin/python kiwi-tools/pipelines/au/steps/fetch_inputs.py . --inputs kiwi-tools/pipelines/au/inputs.sha256 \
+  --mrwa --latest kiwi-tools/pipelines/au/discs/mymap.inputs.sha256
 ```
+This downloads the current OpenStreetMap Australia extract (Geofabrik, saved under its dated name), the newest G-NAF
+GDA2020 release (data.gov.au), the ABS 2021 packs and the Main Roads WA layers, and writes their sha256 to
+`mymap.inputs.sha256` (and the Main Roads WA list to `mymap.inputs.mrwa.sha256`). It prints the `PBF_FILE` and
+`GNAF_FILE` names for step 3. Keep these files: the profile is tied to their exact bytes, and the sources move on. Update
+[pipelines/au/sources/](/pipelines/au/sources) so `/ZSOURCE` lists the new files.
 
 ## 3. Write the profile
 ```sh
@@ -33,6 +31,7 @@ Edit `mymap.env`:
 | `DATA_VERSION`, `INDEXDAT_STAMP` | today (`yy/mm/dd/nn`, `yyyy-mm-ddT00:00:00`), set once and never changed |
 | `PBF_FILE`, `GNAF_FILE` | the input file names from step 1 |
 | `INPUTS` | `pipelines/au/discs/mymap.inputs.sha256` |
+| `MRWA_SHA` | `pipelines/au/discs/mymap.inputs.mrwa.sha256` (with `USE_MRWA=1`) |
 | `USE_MRWA` | `1` to merge Main Roads WA data (needs `opendata/mrwa/`), `0` for OpenStreetMap only |
 | `ISO_NAME` | a file name for the image |
 | `BBOX` | optional: `west,south,east,north` to build only a test area (for development; never burn it) |

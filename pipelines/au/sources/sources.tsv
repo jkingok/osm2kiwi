@@ -1,5 +1,5 @@
-file	url	source	licence	downloaded
-australia-261127.osm.pbf	https://download.geofabrik.de/australia-oceania/australia-261127.osm.pbf	OpenStreetMap contributors (Geofabrik extract of 2026-11-27)	ODbL 1.0	2026-11-29
-g-naf_nov26_allstates_gda2020_psv_120.zip	https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf	Geoscape G-NAF, November 2026 release	Open G-NAF EULA (CC BY 4.0 based)	2026-11-27
-opendata/abs/2021_GCP_SAL_for_AUS_short-header.zip	https://www.abs.gov.au/census/find-census-data/datapacks	Australian Bureau of Statistics, Census 2021 GCP, Suburbs and Localities	CC BY 4.0	2026-11-29
-opendata/abs/2021_GCP_LGA_for_AUS_short-header.zip	https://www.abs.gov.au/census/find-census-data/datapacks	Australian Bureau of Statistics, Census 2021 GCP, Local Government Areas	CC BY 4.0	2026-11-29
+file	url	source	licence	downloaded	download
+australia-261127.osm.pbf	https://download.geofabrik.de/australia-oceania/australia-261127.osm.pbf	OpenStreetMap contributors (Geofabrik extract of 2026-11-27)	ODbL 1.0	2026-11-29	https://download.geofabrik.de/australia-oceania/australia/australia-261127.osm.pbf
+g-naf_nov26_allstates_gda2020_psv_120.zip	https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf	Geoscape G-NAF, November 2026 release	Open G-NAF EULA (CC BY 4.0 based)	2026-11-27	https://data.gov.au/data/dataset/19432f89-dc3a-4ef3-b943-5326ef1dbecc/resource/f489b44e-2ed5-4937-81e2-7d6808f9ac80/download/g-naf_nov26_allstates_gda2020_psv_120.zip
+opendata/abs/2021_GCP_SAL_for_AUS_short-header.zip	https://www.abs.gov.au/census/find-census-data/datapacks	Australian Bureau of Statistics, Census 2021 GCP, Suburbs and Localities	CC BY 4.0	2026-11-29	https://www.abs.gov.au/census/find-census-data/datapacks/download/2021_GCP_SAL_for_AUS_short-header.zip
+opendata/abs/2021_GCP_LGA_for_AUS_short-header.zip	https://www.abs.gov.au/census/find-census-data/datapacks	Australian Bureau of Statistics, Census 2021 GCP, Local Government Areas	CC BY 4.0	2026-11-29	https://www.abs.gov.au/census/find-census-data/datapacks/download/2021_GCP_LGA_for_AUS_short-header.zip

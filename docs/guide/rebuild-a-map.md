@@ -25,7 +25,20 @@ git -C kiwi-tools checkout disc5f          # the exact code the published disc w
 ```
 Everything below runs from `~/kiwi-work`. Any folder works; the scripts find it because it holds `kiwi-tools/`.
 
-## 3. Put the inputs in the work folder
+## 3. Inputs
+Put your factory disc image, `464210-2900 Aus 24 NZ 13.iso` ([factory-disc.md](/docs/guide/factory-disc.md)), in the work
+folder. Everything else is downloaded and checked by the build's first stage (`fetch`), or by itself:
+```sh
+kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env fetch
+```
+Files already in the work folder are kept when their sha256 matches. Sources replace old releases, though: as of
+December 2026 the OpenStreetMap extract of 27 November and the G-NAF file used for this disc are no longer served, and
+Main Roads WA layers change all the time. `fetch` then names the files it could not get; copy them from a saved copy, or
+point it at a mirror of exact copies with `MIRROR=<folder URL>`. To build from the current data instead, make a new map
+([make-a-new-map.md](/docs/guide/make-a-new-map.md)).
+
+The inputs, if you collect them yourself:
+
 | Put it at | Where from |
 |---|---|
 | `464210-2900 Aus 24 NZ 13.iso` | your factory disc: [factory-disc.md](/docs/guide/factory-disc.md) |
