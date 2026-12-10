@@ -15,10 +15,10 @@ kiwi-tools/.venv/bin/python kiwi-tools/pipelines/au/steps/fetch_inputs.py . --in
 This downloads the current OpenStreetMap Australia extract (Geofabrik, saved under its dated name), the newest G-NAF
 GDA2020 release (data.gov.au), the ABS 2021 packs and the Main Roads WA layers, and writes their sha256 to
 `mymap.inputs.sha256` (and the Main Roads WA list to `mymap.inputs.mrwa.sha256`). It prints the `PBF_FILE` and
-`GNAF_FILE` names for step 3. Keep these files: the profile is tied to their exact bytes, and the sources move on. Update
+`GNAF_FILE` names for step 2. Keep these files: the profile is tied to their exact bytes, and the sources move on. Update
 [pipelines/au/sources/](/pipelines/au/sources) so `/ZSOURCE` lists the new files.
 
-## 3. Write the profile
+## 2. Write the profile
 ```sh
 cp kiwi-tools/pipelines/au/discs/au_r26_v04.env kiwi-tools/pipelines/au/discs/mymap.env
 ```
@@ -38,7 +38,7 @@ Edit `mymap.env`:
 
 Commit the profile: `/ZSOURCE` on the disc records the commit the disc was built from.
 
-## 4. Build
+## 3. Build
 ```sh
 kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/mymap.env
 ```
@@ -46,7 +46,7 @@ The `assemble` stage must end with the audit saying `CLEAN` and the pre-burn che
 decided to accept). For every tile over a limit, look at it before burning: [preview](/docs/guide/preview.md). Then
 [burn and check in the car](/docs/guide/burning.md).
 
-## 5. Record it, so it can be rebuilt
+## 4. Record it, so it can be rebuilt
 ```sh
 kiwi-tools/.venv/bin/python kiwi-tools/pipelines/wa/steps/hash_outputs.py build_mymap routing/link_ids.tsv levels/final_ \
   levels/names_L1-6 index/set/ disc/ALLDATA.KWI disc/REGION.KWI disc/INDEXDAT.KWI disc/ | grep -v manifest.json \
@@ -58,5 +58,5 @@ the `.sha256` file and add the disc to [docs/DISC_LOG.md](/docs/DISC_LOG.md).
 
 ## Changing what goes on the map
 Road classes, labels, scale budgets, search and routing are all code under [src/](/src); see [AGENTS.md](/AGENTS.md)
-and the format notes in [docs/format/](/docs/format). Every change ends with steps 4 and 5 and a car check.
+and the format notes in [docs/format/](/docs/format). Every change ends with steps 3 and 4 and a car check.
 

@@ -27,7 +27,7 @@ Everything below runs from `~/kiwi-work`. Any folder works; the scripts find it 
 
 ## 3. Inputs
 Put your factory disc image, `464210-2900 Aus 24 NZ 13.iso` ([factory-disc.md](/docs/guide/factory-disc.md)), in the work
-folder. Everything else is downloaded and checked by the build's first stage (`fetch`), or by itself:
+folder. Everything else is downloaded and checked by the build's first stage (`fetch`) in step 5. To fetch it now instead, after step 4:
 ```sh
 kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env fetch
 ```
