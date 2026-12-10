@@ -29,6 +29,15 @@ BBOX="${BBOX:-112.0,-44.5,154.0,-9.0}"          # all of Australia as on the fac
 USE_MRWA="${USE_MRWA:-0}"
 SIZE_LIMIT="${SIZE_LIMIT:-dvd-r}"; ISO_NAME="${ISO_NAME:-AU_disc$DISC.iso}"
 INPUTS="$REPO/${INPUTS:-pipelines/au/inputs.sha256}"
+inputs_used() {   # after the fetch stage: the files it chose (originals, or the latest versions it fell back to)
+  [ -f "$WORK/fetched.env" ] || return 0
+  # shellcheck disable=SC1091
+  source "$WORK/fetched.env"
+  PBF_IN="$KIWI_WORK/${PBF_FILE:-australia-261127.osm.pbf}"; GNAF="$KIWI_WORK/${GNAF_FILE:-g-naf_nov26_allstates_gda2020_psv_120.zip}"
+  INPUTS="$INPUTS_USED"; MRWA_SHA_FILE="$MRWA_USED"
+  PBF="$PBF_IN"; [ "$USE_MRWA" = 1 ] && PBF="$C/au_mrwa.osm.pbf"
+  return 0
+}
 PBF_IN="$KIWI_WORK/${PBF_FILE:-australia-261127.osm.pbf}"
 GNAF="$KIWI_WORK/${GNAF_FILE:-g-naf_nov26_allstates_gda2020_psv_120.zip}"
 ABS_SAL="$KIWI_WORK/${ABS_SAL_FILE:-opendata/abs/2021_GCP_SAL_for_AUS_short-header.zip}"
@@ -50,14 +59,17 @@ fresh() { rm -rf "$1"; mkdir -p "$1"; }
 
 stage_fetch() {
   log "fetch: public inputs (everything except your factory disc image), checked against ${INPUTS#$REPO/}"
-  py "$S/fetch_inputs.py" "$KIWI_WORK" --inputs "$INPUTS" $([ "$USE_MRWA" = 1 ] && echo --mrwa) ${MIRROR:+--mirror "$MIRROR"}
+  py "$S/fetch_inputs.py" "$KIWI_WORK" --inputs "$INPUTS" --out "$WORK" $([ "$USE_MRWA" = 1 ] && echo --mrwa) \
+     --mrwa-sha "$REPO/${MRWA_SHA:-pipelines/wa/mrwa.sha256}" ${MIRROR:+--mirror "$MIRROR"}
+  inputs_used
 }
 
 stage_check() {
   log "check: inputs (${INPUTS#$REPO/}) and toolchain"
+  [ "${FETCH_ORIGINAL:-1}" = 1 ] || echo "WARNING: some inputs are newer than the recorded originals (see the fetch stage); this disc will differ from the published one"
   (cd "$KIWI_WORK" && sha -c "$INPUTS")
   if [ "$USE_MRWA" = 1 ]; then
-    (cd "$MRWA_DIR" && sha -c "$REPO/${MRWA_SHA:-pipelines/wa/mrwa.sha256}")
+    (cd "$MRWA_DIR" && sha -c "${MRWA_SHA_FILE:-$REPO/${MRWA_SHA:-pipelines/wa/mrwa.sha256}}")
     command -v osmium >/dev/null || { echo "USE_MRWA=1 needs osmium-tool (brew/apt install osmium-tool)" >&2; exit 2; }
   fi
   py "$WS/check_env.py"
@@ -252,7 +264,7 @@ stage_assemble() {
   while IFS= read -r f; do cov+=(--put "/${f#$D/coverage/}=$f"); done < <(find "$D/coverage/COVERAGE" -name '*.BMP' | LC_ALL=C sort)
   log "assemble: /ZSOURCE (sources by URL and sha256, the scripts at this commit, the rebuild command)"
   local ver zs=(); ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
-  py "$S/zsource.py" "$D/zsource" --version "$ver" --profile "$PROFILE" --inputs "$INPUTS" \
+  py "$S/zsource.py" "$D/zsource" --version "$ver" --profile "$PROFILE" --inputs "$INPUTS" ${MRWA_SHA_FILE:+--mrwa-used "$MRWA_SHA_FILE"} \
      $([ "$USE_MRWA" = 1 ] && echo --mrwa) $([ "${ZSOURCE_COPY:-0}" = 1 ] && echo --copy --fit "${ZSOURCE_FIT:-0}")
   while IFS= read -r l; do zs+=("$l"); done < "$D/zsource/puts.txt"
   py "$REPO/src/disc/iso_build.py" layout "$REF" -o "$D/layout_ref.json"
@@ -276,6 +288,7 @@ stage_verify() {
 
 STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(fetch check factory conflate routing extract levels index street assemble verify)
 mkdir -p "$WORK"
+inputs_used                                   # a resumed build uses what an earlier fetch stage chose
 log "kiwi-tools $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')  profile=$(basename "$PROFILE") (disc $DISC, $VERSION_TEXT)  bbox=$BBOX  mrwa=$USE_MRWA  WORK=$WORK"
 for s in "${STAGES[@]}"; do
   declare -F "stage_$s" >/dev/null || { echo "unknown or not yet implemented stage: $s" >&2; exit 2; }

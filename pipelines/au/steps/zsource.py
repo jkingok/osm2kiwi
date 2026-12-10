@@ -27,7 +27,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument('out'); ap.add_argument('--version', required=True)
     ap.add_argument('--profile', required=True); ap.add_argument('--inputs', required=True)
     ap.add_argument('--mrwa', action='store_true'); ap.add_argument('--fit', type=int, default=0)
-    ap.add_argument('--copy', action='store_true')
+    ap.add_argument('--copy', action='store_true'); ap.add_argument('--mrwa-used')
     a = ap.parse_args()
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     work = os.environ.get('KIWI_WORK') or os.path.dirname(repo)
@@ -39,14 +39,24 @@ def main():
         h, f = line.rstrip('\n').split('  ', 1); want[f] = h
     rows = []
     for f, h in want.items():
-        if f not in meta: continue                       # the factory disc image is yours: never listed
-        m = meta[f]; p = os.path.join(work, f)
+        if f.endswith('.iso'): continue                  # the factory disc image is yours: never listed
+        m = meta.get(f) or next((dict(r, downloaded='latest release at build time') for k, r in meta.items()
+                                 if (k.endswith('.osm.pbf') and f.endswith('.osm.pbf')) or
+                                 (os.path.basename(k).startswith('g-naf_') and os.path.basename(f).startswith('g-naf_'))), None)
+        if m is None: continue
+        p = os.path.join(work, f)
         rows.append((os.path.basename(f), os.path.getsize(p), h, m['downloaded'], m['url'], m['source'], m['licence'], p))
     if a.mrwa:
+        used = {}
+        if a.mrwa_used and os.path.exists(a.mrwa_used):      # what the fetch stage actually used
+            for line in open(a.mrwa_used):
+                h, f = line.rstrip('\n').split('  ', 1); used[f.split('.part_')[0]] = h
         for r in csv.DictReader(open(os.path.join(srcdir, 'mrwa_manifest.tsv')), delimiter='\t'):
-            f = r['local_file'].split(' ')[0]
-            rows.append((f, int(r['bytes']), r['sha256'], r['metadata_modified'][:10], r['download_url'],
-                         'Main Roads Western Australia, ' + r['title'], 'CC BY 4.0', os.path.join(work, 'opendata', 'mrwa', f)))
+            f = r['local_file'].split(' ')[0]; p = os.path.join(work, 'opendata', 'mrwa', f)
+            h, size, date = r['sha256'], int(r['bytes']), r['metadata_modified'][:10]
+            if f in used and used[f] != h and os.path.exists(p):  # a newer download than the recorded one
+                h, size, date = used[f], os.path.getsize(p), 'latest at build time'
+            rows.append((f, size, h, date, r['download_url'], 'Main Roads Western Australia, ' + r['title'], 'CC BY 4.0', p))
     total = sum(r[1] for r in rows)
     copy = a.copy and (a.fit == 0 or total <= a.fit)
     # scripts: the repository at HEAD, plus the profile (inside the repo already) - deterministic bytes per commit

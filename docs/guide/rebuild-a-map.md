@@ -31,11 +31,12 @@ folder. Everything else is downloaded and checked by the build's first stage (`f
 ```sh
 kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env fetch
 ```
-Files already in the work folder are kept when their sha256 matches. Sources replace old releases, though: as of
-December 2026 the OpenStreetMap extract of 27 November and the G-NAF file used for this disc are no longer served, and
-Main Roads WA layers change all the time. `fetch` then names the files it could not get; copy them from a saved copy, or
-point it at a mirror of exact copies with `MIRROR=<folder URL>`. To build from the current data instead, make a new map
-([make-a-new-map.md](/docs/guide/make-a-new-map.md)).
+`fetch` prefers the exact originals: a file already in the work folder is used, and a missing one is downloaded from its
+recorded address. Sources replace old releases, though: as of December 2026 the OpenStreetMap extract of 27 November and
+the G-NAF file used for this disc are no longer served, and Main Roads WA layers change all the time. When an original
+cannot be had, `fetch` prints a WARNING, downloads the source's latest version instead and the build continues; the disc
+is then a newer map and step 6 reports differences. To rebuild the published disc exactly, put saved copies of the
+originals in the work folder first (`MIRROR=<folder URL>` also works for a folder of exact copies).
 
 The inputs, if you collect them yourself:
 

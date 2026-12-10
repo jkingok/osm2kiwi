@@ -7,12 +7,11 @@
 
 Download the build's public inputs into the work folder: everything except your factory disc image.
 
-Pinned (default): every file named in INPUTS.sha256 (and, with --mrwa, the Main Roads WA layers in
-pipelines/wa/mrwa.sha256) is checked; a file already in the work folder is kept if its sha256 matches; a missing one is
-downloaded, from --mirror (a folder URL holding exact copies, tried first) or from the source's own URL in
-pipelines/au/sources/, and must match its recorded sha256. Sources replace old releases (Geofabrik keeps dated extracts for
-a limited time, G-NAF reissues files, Main Roads WA layers are live), so a pinned file can stop being downloadable: the
-step then names it and stops. Keep your own copies, or a mirror, to rebuild a published disc later.
+Default: the exact originals named in INPUTS.sha256 (and, with --mrwa, the Main Roads WA layers) are preferred: a file
+already in the work folder is used; a missing one is downloaded from --mirror or the source's recorded URL. Sources
+replace old releases (Geofabrik keeps dated extracts for a limited time, G-NAF reissues files, Main Roads WA layers are
+live), so when an original cannot be had the step WARNS, downloads the source's latest version instead and continues.
+It writes OUT/fetched.env (file names for the build), OUT/inputs.used.sha256 and OUT/mrwa.used.sha256 (what was used).
 
 --latest NEW: instead download the current release of every source (OpenStreetMap Australia from Geofabrik, the newest
 G-NAF GDA2020 release from data.gov.au, ABS 2021, Main Roads WA layers) and write their sha256 to NEW, ready for a new
@@ -51,38 +50,85 @@ def mrwa_layers():
         rows.append((r['local_file'].split(' ')[0], r['download_url']))
     return rows
 
+def latest_url(f):
+    """Where the current release of input f comes from: (url, keep the downloaded name)."""
+    b = os.path.basename(f)
+    if b.endswith('.osm.pbf'): return GEOFABRIK_LATEST, True
+    if b.startswith('g-naf_'):
+        res = json.load(urllib.request.urlopen(GNAF_API, timeout=60))['result']['resources']
+        gn = sorted((r for r in res if 'GDA2020' in (r.get('name') or '') and r['url'].endswith('.zip')),
+                    key=lambda r: r.get('created') or '')[-1]
+        return gn['url'], True
+    if b.startswith('2021_GCP_'): return 'https://www.abs.gov.au/census/find-census-data/datapacks/download/' + b, False
+    return None, False
+
 def pinned(a):
+    """Prefer the exact originals; when one is missing and cannot be downloaded as recorded, warn and use the source's
+    latest version instead. Writes WORK_OUT/fetched.env (file names) and the checksums actually used."""
     meta = {r['file']: r for r in csv.DictReader(open(os.path.join(SRC, 'sources.tsv')), delimiter='\t')}
+    mr_urls = dict(mrwa_layers())
     want = []
     for line in open(a.inputs):
         h, f = line.rstrip('\n').split('  ', 1)
-        if f.endswith('.iso'): continue                     # your factory disc: never downloaded
-        want.append((f, h, meta.get(f, {}).get('download') or meta.get(f, {}).get('url')))
+        want.append((f, h, None if f.endswith('.iso') else (meta.get(f, {}).get('download') or meta.get(f, {}).get('url')), 'main'))
     if a.mrwa:
-        urls = dict(mrwa_layers())
-        for line in open(os.path.join(REPO, 'pipelines', 'wa', 'mrwa.sha256')):
+        parts = set()
+        for line in open(a.mrwa_sha):
             h, f = line.rstrip('\n').split('  ', 1)
-            want.append((os.path.join('opendata', 'mrwa', f), h, urls.get(f)))
-    missing = []
-    for f, h, url in want:
+            if '.part_' in f: parts.add(f.split('.part_')[0]); want.append((os.path.join('opendata', 'mrwa', f), h, None, 'mrwa')); continue
+            want.append((os.path.join('opendata', 'mrwa', f), h, mr_urls.get(f), 'mrwa'))
+    used = {'main': [], 'mrwa': []}; env = {}; warned = []; done_parts = set()
+    for f, h, url, kind in want:
         p = os.path.join(a.work, f)
         if os.path.exists(p):
-            if sha(p) == h: print('ok      ', f); continue
-            sys.exit('%s is in the work folder but its sha256 differs from %s: move it aside' % (f, a.inputs))
+            if sha(p) == h: print('original', f); used[kind].append((h, f)); continue
+            warned.append('%s: the local file is not the recorded original; using it as it is' % f)
+            used[kind].append((sha(p), f)); continue
+        if f.endswith('.iso'): sys.exit('your factory disc image is missing: %s' % f)
+        if '.part_' in f:                                    # a layer kept in pieces: fetch the whole layer once
+            base = f.split('.part_')[0]
+            if base in done_parts: continue
+            done_parts.add(base); f, p, url = base, os.path.join(a.work, base), mr_urls.get(os.path.basename(base))
         os.makedirs(os.path.dirname(p) or '.', exist_ok=True)
         got = False
         for u in ([a.mirror.rstrip('/') + '/' + os.path.basename(f)] if a.mirror else []) + ([url] if url else []):
             print('download', f, '<-', u)
             if not curl(u, p + '.dl'): continue
-            if f.endswith('.geojson.gz') and u == url: gz_deterministic(p + '.dl', p + '.dl2'); os.replace(p + '.dl2', p)
+            if f.endswith('.geojson.gz') and u == url: gz_deterministic(p + '.dl', p)
             else: os.replace(p + '.dl', p)
-            if sha(p) == h: got = True; print('ok      ', f); break
-            print('  sha256 differs: the source now serves a different file', file=sys.stderr); os.remove(p)
-        if not got: missing.append(f)
-    if missing:
-        print('\nNot available as recorded (the sources have moved on):', *missing, sep='\n  ', file=sys.stderr)
-        sys.exit('Copy these files into the work folder from a saved copy or a mirror (--mirror), or make a new map with --latest.')
-    print('all inputs present and verified')
+            if sha(p) == h: got = True; print('original', f); used[kind].append((h, f)); break
+            if kind == 'mrwa':                                 # live layers: the current one is the latest version
+                got = True; warned.append('%s: the source now serves a newer version; using it' % f)
+                used[kind].append((sha(p), f)); break
+            os.remove(p)
+        if got: continue
+        lu, rename = latest_url(f)
+        if not lu: sys.exit('%s: missing and no source to download it from' % f)
+        q = os.path.join(os.path.dirname(p), 'latest.download')
+        print('download', f, '(latest) <-', lu)
+        final = curl(lu, q)
+        if not final: sys.exit('%s: the latest version could not be downloaded either' % f)
+        name = os.path.basename(final.split('?')[0]) if rename else os.path.basename(f)
+        if 'latest' in name: name = os.path.basename(f)
+        newp = os.path.join(os.path.dirname(p), name); os.replace(q, newp)
+        newf = os.path.relpath(newp, a.work)
+        warned.append('%s: not available as recorded; using the latest version %s instead' % (f, newf))
+        used[kind].append((sha(newp), newf))
+        if newf.endswith('.osm.pbf'): env['PBF_FILE'] = newf
+        if os.path.basename(newf).startswith('g-naf_'): env['GNAF_FILE'] = newf
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, 'inputs.used.sha256'), 'w') as o: o.writelines('%s  %s\n' % x for x in used['main'])
+    with open(os.path.join(a.out, 'mrwa.used.sha256'), 'w') as o:
+        o.writelines('%s  %s\n' % (h, os.path.relpath(f, os.path.join('opendata', 'mrwa'))) for h, f in used['mrwa'])
+    with open(os.path.join(a.out, 'fetched.env'), 'w') as o:
+        for k, v in env.items(): o.write("%s='%s'\n" % (k, v))
+        o.write("INPUTS_USED='%s'\nMRWA_USED='%s'\nFETCH_ORIGINAL=%d\n" % (os.path.join(a.out, 'inputs.used.sha256'),
+                os.path.join(a.out, 'mrwa.used.sha256'), 0 if warned else 1))
+    if warned:
+        print('\nWARNING: this build will not reproduce the published disc exactly:', *warned, sep='\n  ', file=sys.stderr)
+        print('The build continues with these files; its checksums will differ from the recorded ones.', file=sys.stderr)
+    else:
+        print('all inputs are the recorded originals')
 
 def latest(a):
     w = a.work; lines = []
@@ -120,5 +166,7 @@ def latest(a):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(); ap.add_argument('work'); ap.add_argument('--inputs', required=True)
     ap.add_argument('--mrwa', action='store_true'); ap.add_argument('--mirror'); ap.add_argument('--latest')
-    a = ap.parse_args()
+    ap.add_argument('--mrwa-sha', default=os.path.join(REPO, 'pipelines', 'wa', 'mrwa.sha256'))
+    ap.add_argument('--out', help='folder for fetched.env and the checksums used (default: WORK)')
+    a = ap.parse_args(); a.out = a.out or a.work
     latest(a) if a.latest else pinned(a)
