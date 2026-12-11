@@ -195,3 +195,10 @@ outputs, pipelines/au/discs/au_r26_v04.sha256). Audit CLEAN; pre-burn: only the 
 - **Route line only partly drawn when zoomed out:** complete at 200 m; at coarser scales only some segments, different
   ones per scale. Cause: the national build writes L1-L4 road frames without link IDs (osm_levels content), so the unit
   cannot match the route to those roads (as on Disc 1, DISC2_PLAN item 5). Fix: L1-L4 routable frames with link-ID ranges.
+
+## Disc 5g candidate: R26_V04, data version 26/12/04/05 (not burned) - 5f + route line when zoomed out
+`AU_R26_V04_osm.iso` sha256 4eacc9f0c9278ffde057be899955562e75e38ae1a63cddf793e813efca4efd72, commit 27c701f. L1-L4 road
+frames now carry link IDs (osm_l0_roads LEVEL=1..4, within 90% of the factory per-parcel budgets, least important classes
+dropped first) on 3,650 of 3,669 L1 parcels with roads, 533/540 L2, 156/165 L3, 30/38 L4; the rest keep plain frames.
+Audit CLEAN; pre-burn only the two known Melbourne tiles. Car check: the blue route line at 400 m-3.2 km (should be
+complete), 6.4-51 km (mostly), and that routing, turn list and junction guidance are unchanged from 5f.
