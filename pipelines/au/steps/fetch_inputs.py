@@ -32,12 +32,21 @@ def sha(p):
 def curl(url, out):
     """Download url to out (resumable, follows redirects); returns the final URL or None on failure."""
     tmp = out + '.part'
-    r = subprocess.run(['curl', '-fL', '--retry', '4', '-C', '-', '-o', tmp, '-w', '%{url_effective}', url],
+    r = subprocess.run(['curl', '-fL', '--retry', '2', '--retry-max-time', '120', '--connect-timeout', '30', '-C', '-', '-o', tmp, '-w', '%{url_effective}', url],
                        capture_output=True, text=True)
     if r.returncode != 0:
         if os.path.exists(tmp) and os.path.getsize(tmp) == 0: os.remove(tmp)
-        print('  download failed (%s): %s' % (r.returncode, url), file=sys.stderr); return None
+        print('  download failed (curl exit %s; 22 = the server refused or has no such file): %s' % (r.returncode, url), file=sys.stderr); return None
     os.replace(tmp, out); return r.stdout.strip()
+
+def resolve(url):
+    """Final URL and size of url without downloading it (HEAD, following redirects)."""
+    r = subprocess.run(['curl', '-sIL', '--max-time', '60', '-o', '/dev/null', '-w', '%{url_effective} %{http_code}', url],
+                       capture_output=True, text=True)
+    final, _, code = r.stdout.strip().rpartition(' ')
+    h = subprocess.run(['curl', '-sIL', '--max-time', '60', url], capture_output=True, text=True).stdout
+    sizes = [int(l.split(':', 1)[1]) for l in h.splitlines() if l.lower().startswith('content-length:') and l.split(':', 1)[1].strip().isdigit()]
+    return (final or url), (sizes[-1] if sizes else None), code
 
 def gz_deterministic(raw, out):
     with open(raw, 'rb') as f, open(out, 'wb') as o, gzip.GzipFile(fileobj=o, mode='wb', compresslevel=9, mtime=0, filename='') as g:
@@ -66,18 +75,20 @@ def pinned(a):
     """Prefer the exact originals; when one is missing and cannot be downloaded as recorded, warn and use the source's
     latest version instead. Writes WORK_OUT/fetched.env (file names) and the checksums actually used."""
     meta = {r['file']: r for r in csv.DictReader(open(os.path.join(SRC, 'sources.tsv')), delimiter='\t')}
+    expect_size = {}
     mr_urls = dict(mrwa_layers())
     want = []
     for line in open(a.inputs):
         h, f = line.rstrip('\n').split('  ', 1)
         want.append((f, h, None if f.endswith('.iso') else (meta.get(f, {}).get('download') or meta.get(f, {}).get('url')), 'main'))
+        if meta.get(f, {}).get('bytes'): expect_size[f] = int(meta[f]['bytes'])
     if a.mrwa:
         parts = set()
         for line in open(a.mrwa_sha):
             h, f = line.rstrip('\n').split('  ', 1)
             if '.part_' in f: parts.add(f.split('.part_')[0]); want.append((os.path.join('opendata', 'mrwa', f), h, None, 'mrwa')); continue
             want.append((os.path.join('opendata', 'mrwa', f), h, mr_urls.get(f), 'mrwa'))
-    used = {'main': [], 'mrwa': []}; env = {}; warned = []; done_parts = set()
+    used = {'main': [], 'mrwa': []}; env = {}; warned = []; done_parts = set(); mrwa_missing = []; dead_hosts = set()
     for f, h, url, kind in want:
         p = os.path.join(a.work, f)
         if os.path.exists(p):
@@ -92,8 +103,18 @@ def pinned(a):
         os.makedirs(os.path.dirname(p) or '.', exist_ok=True)
         got = False
         for u in ([a.mirror.rstrip('/') + '/' + os.path.basename(f)] if a.mirror else []) + ([url] if url else []):
+            if f in expect_size:                               # don't fetch gigabytes the source no longer serves as recorded
+                fu, sz, code = resolve(u)
+                if sz is not None and sz != expect_size[f]:
+                    print('  %s now serves a different file (%d bytes, recorded %d): %s' % (f, sz, expect_size[f], u), file=sys.stderr)
+                    continue
+            host = u.split('/')[2] if '://' in u else u
+            if host in dead_hosts:
+                print('  skipped (%s refused earlier downloads): %s' % (host, u), file=sys.stderr); continue
             print('download', f, '<-', u)
-            if not curl(u, p + '.dl'): continue
+            if not curl(u, p + '.dl'):
+                if kind == 'mrwa': dead_hosts.add(host)          # one refusal: don't wait on the other layers there
+                continue
             if f.endswith('.geojson.gz') and u == url: gz_deterministic(p + '.dl', p)
             else: os.replace(p + '.dl', p)
             if sha(p) == h: got = True; print('original', f); used[kind].append((h, f)); break
@@ -103,19 +124,29 @@ def pinned(a):
             os.remove(p)
         if got: continue
         lu, rename = latest_url(f)
-        if not lu: sys.exit('%s: missing and no source to download it from' % f)
-        q = os.path.join(os.path.dirname(p), 'latest.download')
-        print('download', f, '(latest) <-', lu)
-        final = curl(lu, q)
-        if not final: sys.exit('%s: the latest version could not be downloaded either' % f)
+        if not lu:
+            if kind == 'mrwa':                                 # a live layer that cannot be downloaded at all
+                warned.append('%s: could not be downloaded (%s)' % (f, url)); mrwa_missing.append(f); continue
+            sys.exit('%s: missing, and its source %s could not be downloaded' % (f, url))
+        final, size, code = resolve(lu)
         name = os.path.basename(final.split('?')[0]) if rename else os.path.basename(f)
         if 'latest' in name: name = os.path.basename(f)
-        newp = os.path.join(os.path.dirname(p), name); os.replace(q, newp)
+        newp = os.path.join(os.path.dirname(p), name)
+        if os.path.exists(newp) and (size is None or os.path.getsize(newp) == size):
+            print('reuse   ', os.path.relpath(newp, a.work), '(latest version, downloaded earlier)')
+        else:
+            print('download', f, '(latest) <-', final)
+            if not curl(final, newp):                          # resumable: a partial download continues next time
+                sys.exit('%s: the latest version could not be downloaded either: %s' % (f, final))
         newf = os.path.relpath(newp, a.work)
         warned.append('%s: not available as recorded; using the latest version %s instead' % (f, newf))
         used[kind].append((sha(newp), newf))
         if newf.endswith('.osm.pbf'): env['PBF_FILE'] = newf
         if os.path.basename(newf).startswith('g-naf_'): env['GNAF_FILE'] = newf
+    if mrwa_missing:
+        env['USE_MRWA'] = '0'
+        warned.append('Main Roads WA data incomplete (%d layers could not be downloaded): building from OpenStreetMap '
+                      'only. Put the layers in opendata/mrwa/ to use them.' % len(mrwa_missing))
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, 'inputs.used.sha256'), 'w') as o: o.writelines('%s  %s\n' % x for x in used['main'])
     with open(os.path.join(a.out, 'mrwa.used.sha256'), 'w') as o:
