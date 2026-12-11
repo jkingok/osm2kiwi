@@ -186,3 +186,12 @@ speed or name change on a WA road, and the two Melbourne tiles at 100-400 m.
 except a deterministic tie-break when street tiles drop minor non-routable lines (5e broke ties by memory address, so a
 few dense tiles differed between runs). Two clean builds from scratch on one machine are byte-identical (all 82 recorded
 outputs, pipelines/au/discs/au_r26_v04.sha256). Audit CLEAN; pre-burn: only the two known Melbourne tiles. Car checklist = 5e.
+
+### Disc 5f car results (2026-12-11)
+- Whole-country view: highways joined, all 8 capitals labelled. Some patchiness remains at intermediate zoom levels.
+- State banner in Sydney/Melbourne: correct. Thornlie Square Pharmacy from Parklands: routes.
+- Central Melbourne fine; the two flagged tiles (Footscray, Deer Park) and a Main Roads WA change not yet checked.
+- Turn list and junction guidance: excellent. Routes are not always the best streets (to check against OSM itself).
+- **Route line only partly drawn when zoomed out:** complete at 200 m; at coarser scales only some segments, different
+  ones per scale. Cause: the national build writes L1-L4 road frames without link IDs (osm_levels content), so the unit
+  cannot match the route to those roads (as on Disc 1, DISC2_PLAN item 5). Fix: L1-L4 routable frames with link-ID ranges.
