@@ -95,7 +95,10 @@ def resimplify(nodes, tol):
         new = densify(dp(seq, tol)); inter = []; cur = new[0]
         for q in new[1:-1]: inter.append((q[0] - cur[0], q[1] - cur[1])); cur = q
         a['inter'] = inter
-DROP_ORDER = [13, 12, 11, 8] if LEVEL == 0 else []   # upper levels: skip the parcel instead (old frame kept)     # display classes dropped (in order) if a frame overflows
+DROP_ORDER = {0: [13, 12, 11, 8], 1: [15, 7, 6], 2: [15, 6, 5], 3: [15, 5], 4: []}.get(LEVEL, [])   # display classes dropped (in order) if a frame overflows
+# upper levels: 90% of the factory per-parcel road frame / MultiLinks / nodes / shape points (preburn_check FMAX, OMAX);
+# a parcel that cannot fit even after DROP_ORDER keeps its plain (link-ID-less) frame
+UP_BUDGET = {1: (109978, 1433, 4326, 4852), 2: (116220, 1393, 4802, 5341), 3: (107132, 1556, 3806, 5915), 4: (70740, 1071, 2504, 3505)}
 INV = (15, 4095, 511)
 DEBUG = collections.Counter() if os.environ.get('DEBUG') else None
 
@@ -626,6 +629,16 @@ def main(pbf, boxes_path, lookup_path, out_path, tsv=None, bbox=None):
                     if tot()[2] <= POINT_BUDGET: break
             if any(v > c for v, c in zip(tot(), (ML_BUDGET, NODE_BUDGET, POINT_BUDGET))):
                 print('  parcel %s still over object budget %s (navigable only)' % (P['key'], tot()), file=sys.stderr)
+        if LEVEL in UP_BUDGET:
+            fb, mb, nb, pb = UP_BUDGET[LEVEL]
+            def over():
+                ms = [m for v in by.values() for m in v]
+                return fsize() > fb or len(ms) > mb or sum(len(m['nodes']) for m in ms) > nb or \
+                       sum(ml_points(m['nodes']) for m in ms) > pb
+            for dc in DROP_ORDER:
+                if not over(): break
+                if dc in by: dropped[dc] += 1; del by[dc]
+            if over(): dropped['parcel'] += 1; continue      # keep the plain frame
         for dc in DROP_ORDER:
             if fsize() <= MAX_FRAME: break
             if dc in by: dropped[dc] += 1; del by[dc]

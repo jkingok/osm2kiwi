@@ -123,6 +123,10 @@ stage_extract() {
   )
 }
 
+routable_links() {   # routable links of the whole extract, built once (street shards and upper-level frames reuse them)
+  [ -f "$R/links.pkl" ] || KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" py "$REPO/src/display/osm_l0_roads.py" --dump-links "$PBF" "$R/link_ids.tsv" "$R/links.pkl"
+}
+
 link_extract() { for f in features.pkl coast.pkl wa_land.pkl au_border.pkl states.pkl l0extra.pkl places.pkl localities.pkl place_rank_au.pkl extra_links.pkl; do ln -sf "$X/$f" "$1/$f"; done; }
 
 stage_levels() {
@@ -148,6 +152,17 @@ stage_levels() {
     py "$N/namecap.py" names_screen.json.gz names_cap.json.gz "$BX"                            # L1-L4 name frames <= 90% FMAX
     py "$S/override.py" names_cap.json.gz names_L1-6.json.gz names_L6.json.gz
   )
+  log "levels: routable road frames with link IDs for L1-L4 (the unit draws the route line on them)"
+  routable_links
+  ( cd "$L"
+    for lv in 1 2 3 4; do
+      LEVEL=$lv LOCALITIES=localities.pkl STATES=states.pkl EXTRA_PKL=extra_links.pkl LINKS_PKL="$R/links.pkl" \
+      KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" \
+        py "$REPO/src/display/osm_l0_roads.py" "$PBF" "$B/au_boxes_L1-6.json" "$R/region_lookup.tsv" "upper_L$lv.json.gz" - > "upper_L$lv.log" 2>&1 &
+      [ $((lv % 2)) = 0 ] && wait
+    done; wait
+    for lv in 1 2 3 4; do tail -2 "upper_L$lv.log"; done
+    py -c "import json,gzip,sys; d={}; [d.update(json.load(gzip.open('upper_L%d.json.gz' % l,'rt'))) for l in (1,2,3,4)]; json.dump(d, gzip.open('upper_l0r.json.gz','wt'))" )
 }
 
 stage_index() {
@@ -201,7 +216,8 @@ stage_street() {
   ( cd "$T"
     py "$N/l0_split.py" "$B/au_boxes_L0.json" regions "${L0_STEP:-2.0}"
     py "$REPO/src/display/osm_names.py" "$B/au_boxes_L0.json" names_L0.json.gz 0
-    KIWI_ROUTE_LEVELS="$R/link_route_levels.tsv" py "$REPO/src/display/osm_l0_roads.py" --dump-links "$PBF" "$R/link_ids.tsv" links.pkl )
+    true )
+  routable_links; ln -sf "$R/links.pkl" "$T/links.pkl"
   fi
   local n=0
   for r in "$T"/regions/r[0-9]*/; do r="${r%/}";
@@ -235,9 +251,10 @@ stage_assemble() {
   export KIWI_REGION_LOOKUP="$RL"
   cp "$FB" "$A"
   py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$L/final_lv3456.json.gz" "$L/final_lv2.json.gz" \
-     --names "$L/names_L1-6.json.gz" --regions "$RL" "$bbx"
+     --names "$L/names_L1-6.json.gz" --regions "$RL" "$bbx" --l0-roads "$L/upper_l0r.json.gz"
   for k in 0 1 2 3; do
-    py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$L/final_lv1_$k.json.gz" --append --names "$L/names_L1-6.json.gz" --regions "$RL" "$bbx"
+    py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$L/final_lv1_$k.json.gz" --append --names "$L/names_L1-6.json.gz" --regions "$RL" "$bbx" \
+       --l0-roads "$L/upper_l0r.json.gz"
   done
   for r in "$T"/regions/r[0-9]*/; do r="${r%/}";
     py "$REPO/src/display/kiwi_build_levels.py" "$FB" "$A" "$r/lv0.json.gz" --append --names "$T/names_L0.json.gz" \
