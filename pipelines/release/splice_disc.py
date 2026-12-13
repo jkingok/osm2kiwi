@@ -24,6 +24,7 @@ import argparse, contextlib, glob, hashlib, io, json, lzma, os, shutil, types, z
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True     # leave the release folder as downloaded (no __pycache__ beside the tools)
 SS = 2048
 FORMAT = "kiwi-release-2"
 STEP = 8 << 20

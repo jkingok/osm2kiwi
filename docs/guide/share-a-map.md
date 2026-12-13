@@ -20,20 +20,27 @@ the `assemble` stage:
 | `README.md` | instructions for the downloader, from [RELEASE_README.md](/pipelines/release/RELEASE_README.md) |
 | `SHA256SUMS` | checksums of the files above |
 
+Beside the folder, the stage writes `<image>-release.zip`: the same files in one archive with one top folder,
+`<image>-release/`, ready to upload. The parts are already compressed, so the zip only stores them; its dates and modes
+are fixed, so the same folder always gives the same zip. It warns if the zip is over 2 GiB, GitHub's limit for one
+file; then upload the folder's files instead.
+
 Each file of the built image is put in one of four lists by comparing it with the factory file of the same path:
 
 | List | Which files | What the release holds |
 |---|---|---|
 | take | identical to the factory file (`LOADING.KWI`, firmware, voice, symbols, kept indexes) | its size and sha256 |
-| patch | a changed factory file of which at least half, or 64 KiB, can be copied (`ALLDATA.KWI`, `INDEXDAT.KWI`) | pieces to copy from the factory file (offset, length, sha256) and our pieces |
-| replace | any other changed factory file (`COVERAGE/` pictures, `REGION.KWI`, rebuilt indexes) | the whole file |
+| patch | a changed factory file that still holds factory content, as listed in [encumbered.txt](/pipelines/release/encumbered.txt) (`ALLDATA.KWI`, `INDEXDAT.KWI`, the NZ zone indexes) | pieces to copy from the factory file (offset, length, sha256) and our pieces |
+| replace | any other changed factory file (`COVERAGE/` pictures, `REGION.KWI`, `VERSION.TXT`, rebuilt indexes) | the whole file |
 | new | not on the factory disc (`ZSOURCE/`, new indexes) | the whole file |
 
 Factory files that are not on the built image are listed as dropped. Patch pieces are found by whole 2048-byte blocks
 anywhere in the factory file (so the ALLDATA support tail is found after it moves) and, inside a block that is at least
 half the same as its factory counterpart, by runs of 32 or more equal bytes that are not all one byte value (patched
-headers and tables). The rest of a patched file is shipped. A replaced file is shipped whole even where small parts of
-it match the factory file, such as the header and colour table of a coverage picture.
+headers and tables). The rest of a patched file is shipped. A file that is not in the list is shipped whole even where
+parts of it match the factory file, such as the header and colour table of a coverage picture. When a build starts
+keeping factory content in another file, add that file (or a glob pattern) to the list with the reason;
+`make_release.py --encumbered FILE` uses another list.
 
 The stage also writes `WORK/release_report.tsv`, which lists per disc file its list, its size, how many bytes come
 from the factory disc and how many are shipped. Read it before publishing; it stays out of the release folder.
@@ -57,14 +64,15 @@ data, a few seconds; `--python` also runs the splice with another Python):
 
 ## Publish it
 
-Upload every file in the release folder as an asset of one release (for example a GitHub Release) and say which
+Upload `<image>-release.zip` (or every file in the release folder) as an asset of one release (for example a GitHub
+Release) and say which
 factory disc it needs; the README in the folder already does. Each image gets its own recipe and data file names, so
 two discs can share one release page. Compressed bytes can differ between library versions, but the recipe checks each
 frame's uncompressed sha256, so use the folder from one build as a whole.
 
 ## What the downloader does
 
-1. Makes an image of their factory disc ([factory-disc.md](/docs/guide/factory-disc.md); any file name).
+1. Downloads and unzips the release, and makes an image of their factory disc ([factory-disc.md](/docs/guide/factory-disc.md); any file name).
 2. In the release folder: `python3 splice_disc.py /path/to/factory.iso` (Windows: `py splice_disc.py C:\path\to\factory.iso`).
    It checks the downloaded parts, checks the taken files and patch pieces against the factory disc the release was
    made from, writes the image and compares it with the built one.

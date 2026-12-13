@@ -6,17 +6,19 @@
 """make_release.py - stage a shareable release of a built disc image: the files that are ours, a recipe for the rest.
 
   make_release.py BUILT.iso FACTORY.iso OUTDIR [--title TEXT] [--version-text TEXT] [--factory-label TEXT]
-                  [--compress xz|zstd|zlib] [--part-size BYTES] [--patch-min BYTES] [--report FILE] [--no-self-test]
+                  [--compress xz|zstd|zlib] [--part-size BYTES] [--encumbered FILE] [--report FILE] [--no-self-test]
+                  [--no-zip]
 
 The recipe works file by file. Each file of BUILT.iso is one of:
   take     the same file on the factory disc, unchanged (LOADING.KWI, firmware, voice, symbols): nothing shipped;
-  patch    a changed factory file (ALLDATA.KWI, INDEXDAT.KWI): pieces copied from that factory file, each with its
-           offset, length and sha256, and pieces of our own bytes. A piece is found by whole 2048-byte blocks
-           (a block moved by whole blocks, like the ALLDATA support tail, is found where it went) and, in a block
-           that is at least half the same as its factory counterpart, by runs of 32 or more equal bytes;
-  replace  a factory file we ship in full, because less than half of it and less than --patch-min (64 KiB) could
-           be copied (COVERAGE pictures, REGION.KWI, our search indexes);
-  new      a file the factory disc doesn't have (ZSOURCE/, new indexes): shipped in full.
+  patch    a changed factory file that still holds factory content, as listed in --encumbered (default
+           [encumbered.txt](/pipelines/release/encumbered.txt): ALLDATA.KWI, INDEXDAT.KWI): pieces copied from that
+           factory file, each with its offset, length and sha256, and pieces of our own bytes. A piece is found by
+           whole 2048-byte blocks (a block moved by whole blocks, like the ALLDATA support tail, is found where it
+           went) and, in a block that is at least half the same as its factory counterpart, by runs of 32 or more
+           equal bytes that are not one repeated byte;
+  replace  any other changed factory file (COVERAGE pictures, REGION.KWI, VERSION.TXT, rebuilt indexes): in full;
+  new      a file the factory disc doesn't have (ZSOURCE/, new indexes): in full.
 Factory files that are not on BUILT.iso are listed as dropped, and the volume descriptor fields that differ (the
 disc's own volume id) are listed too, so the user's splice_disc.py can rebuild the image from their own factory
 disc with iso_build.py, the same way the assemble stage did.
@@ -29,7 +31,8 @@ OUTDIR is emptied and then holds, for a GitHub Release or any other download pag
                         Python 3.14+ or the zstandard package)
   README.md             for the people who download it ([RELEASE_README.md](/pipelines/release/RELEASE_README.md))
   SHA256SUMS
-Users run `python3 splice_disc.py <their factory image>` in that folder. A factory disc that differs from ours gets
+and, beside OUTDIR, <name>-release.zip: the folder's files in one archive (top folder <name>-release/) for upload
+(stored, not compressed again; fixed dates and modes, so the same folder gives the same zip; --no-zip skips it). Users run `python3 splice_disc.py <their factory image>` in that folder. A factory disc that differs from ours gets
 warnings, not a refusal: a taken file that differs is used as it is, a patch piece that moved is looked for and
 used where it is found, and the result is compared with BUILT.iso's sha256.
 
@@ -41,7 +44,7 @@ import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every sr
 _REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
 os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
-import argparse, concurrent.futures, contextlib, hashlib, io, json, lzma, shutil, subprocess, zlib
+import argparse, concurrent.futures, contextlib, fnmatch, hashlib, io, json, lzma, shutil, subprocess, zipfile, zlib
 import numpy as np
 import iso_build
 
@@ -242,9 +245,10 @@ def main():
     ap.add_argument("--compress", default="xz", choices=["xz", "zstd", "zlib"],
                     help="xz (default) works with any Python 3.9+; zstd needs Python 3.14+ or the zstandard package")
     ap.add_argument("--part-size", type=int, default=1 << 30, help="largest data part in bytes (default 1 GiB)")
-    ap.add_argument("--patch-min", type=int, default=64 << 10,
-                    help="patch a changed factory file when at least this many bytes of it, or half of it, can be "
-                         "copied from the factory file (default 64 KiB); otherwise ship it in full")
+    ap.add_argument("--encumbered", default=str(HERE / "encumbered.txt"),
+                    help="disc paths or glob patterns of changed files that keep factory content, to be patched "
+                         "(default: encumbered.txt beside this script); every other changed file ships in full")
+    ap.add_argument("--no-zip", action="store_true", help="don't write OUTDIR.zip")
     ap.add_argument("--report", help="also write a per-file table (TSV) here")
     ap.add_argument("--no-self-test", action="store_true")
     a = ap.parse_args()
@@ -253,11 +257,14 @@ def main():
     if not 0 < a.part_size < 2 << 30: raise SystemExit("--part-size must be under 2 GiB (GitHub's limit per file)")
     stem = pathlib.Path(a.built).stem; out = pathlib.Path(a.outdir)
     if out.exists(): shutil.rmtree(out)
+    zipped = out.with_name(f"{stem}-release.zip")
+    if zipped.exists(): zipped.unlink()
     out.mkdir(parents=True)
 
     print(f"release of {a.built} against {a.factory}")
     built, factory = Disc(a.built), Disc(a.factory)
     data = Data(str(out), stem, a.part_size, a.compress)
+    enc = encumbrances(a.encumbered)
     files, report = [], []
     fsha = {}
     for path, (_, size) in built.files.items():
@@ -265,11 +272,10 @@ def main():
         if path in factory.files:
             fsha[path] = factory.sha(path)
             if fsha[path] == sha: e["how"] = "take"
-            else:
-                pcs = pieces_for(built, factory, path)
-                copied = sum(p[2] for p in pcs if p[0] == "copy")
-                if copied >= min(a.patch_min, size / 2): e["how"], e["pieces"] = "patch", pcs
-                else: e["how"] = "replace"
+            elif enc(path): e["how"], e["pieces"] = "patch", pieces_for(built, factory, path)
+            else: e["how"] = "replace"
+        elif enc(path):
+            print(f"\r  note: {path} is listed as encumbered but is not on the factory disc; shipped in full")
         if e["how"] in ("new", "replace"):
             e["data"] = data.n
             for c in built.chunks(path): data.write(c)
@@ -322,6 +328,7 @@ def main():
             for r in report: f.write("\t".join(map(str, r)) + "\n")
         print(f"  per-file table -> {a.report}")
     if not a.no_self_test: _self_test(out, a, recipe)
+    if not a.no_zip: _zip(out, zipped)
 
 
 def _write_recipe(path, r):
@@ -342,6 +349,33 @@ def _write_recipe(path, r):
     text = "\n".join(lines) + "\n"
     assert json.loads(text) == r
     path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def encumbrances(path):
+    """A test for disc paths listed (exactly or by glob pattern) in the encumbrance file."""
+    pats = []
+    for line in open(path, encoding="utf-8"):
+        line = line.split("#", 1)[0].strip()
+        if line: pats.append(line if line.startswith("/") else "/" + line)
+    return lambda p: any(fnmatch.fnmatchcase(p, x) for x in pats)
+
+
+def _zip(out, z):
+    """<stem>-release.zip beside OUTDIR, holding OUTDIR's files in one folder <stem>-release/; deterministic: no
+    clock, fixed modes."""
+    top = z.stem; tmp = z.with_name(z.name + ".partial")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+        for p in sorted(out.iterdir()):
+            if not p.is_file() or p.name.startswith("."): continue
+            info = zipfile.ZipInfo(f"{top}/{p.name}", date_time=(1980, 1, 1, 0, 0, 0))
+            info.external_attr = (0o100755 if p.suffix == ".py" else 0o100644) << 16
+            info.create_system = 3                       # Unix, so the modes above are kept
+            with open(p, "rb") as src, zf.open(info, "w", force_zip64=p.stat().st_size > 0x7FFFFFFF) as dst:
+                shutil.copyfileobj(src, dst, 1 << 23)
+    os.replace(tmp, z)
+    size = z.stat().st_size
+    print(f"zip -> {z}: {size:,} bytes" + ("" if size < 2 << 30 else
+          "\n  WARNING: over 2 GiB, GitHub's limit for one release file: upload the folder's files instead"))
 
 
 def _commit():

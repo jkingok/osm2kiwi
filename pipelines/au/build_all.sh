@@ -300,7 +300,7 @@ stage_assemble() {
 
 stage_release() {   # what others need besides their own factory disc: our files, a recipe for the rest, the splice script
   local rel="${RELEASE_DIR:-$WORK/release}" ver; ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
-  log "release: shareable files and splice_disc.py in $rel (checked by splicing your factory disc again)"
+  log "release: shareable files and splice_disc.py in $rel, zipped beside it (checked by splicing your factory disc again)"
   py "$REPO/pipelines/release/make_release.py" "$D/$ISO_NAME" "$REF" "$rel" --version-text "$VERSION_TEXT" \
      --title "Australia map disc $ver ($COVERAGE_TAG) for Denso KIWI DVD navigation" --factory-label "$(basename "$REF" .iso)" \
      --report "$WORK/release_report.tsv" --compress "${RELEASE_COMPRESS:-xz}" $([ "${RELEASE_SELFTEST:-1}" = 1 ] || echo --no-self-test)

@@ -9,8 +9,10 @@ Makes a small fake "factory" UDF-bridge image with iso_build.py (no factory data
 the assemble stage does: ALLDATA.KWI with a patched head, new parcels and its support tail moved by whole blocks,
 INDEXDAT.KWI with a new stamp, a new REGION.KWI and coverage pictures, the search index folder replaced (one index
 kept, one dropped, one added), a new ZSOURCE/ folder, a new VERSION.TXT and volume id. Then it checks that:
-  1. the release has the expected take / patch / replace / new / drop lists, and rebuilds the built image byte for
-     byte from the factory image (make_release's own self-test), with each Python given by --python too;
+  1. the release has the expected take / patch / replace / new / drop lists (only files in encumbered.txt are
+     patched: a changed REGION.KWI that is still mostly factory bytes ships in full), rebuilds the built image byte for
+     byte from the factory image (make_release's own self-test), also from the unpacked zip and with each Python given
+     by --python;
   2. another edition of the factory disc (a firmware file changed, ALLDATA's support tail at another place, an extra
      file) gives warnings, still an image, ALLDATA found again, the firmware used as it is and the extra file left out;
   3. a factory disc without a file the release needs stops with a clear message and leaves no image behind;
@@ -157,7 +159,8 @@ def make_discs(w):
     idx("ARGSR001.IDX", _factory_bytes(w, "ARGSR001.IDX"))
     idx("NEW001.IDX", rnd(7000))
     indexdat = bytearray(_factory_bytes(w, "INDEXDAT.KWI")); indexdat[12:20] = bytes.fromhex("2026121315450000")
-    puts = [f"/ALLDATA.KWI={o('ALLDATA.KWI', alldata)}", f"/REGION.KWI={o('REGION.KWI', rnd(50000))}"]
+    region = bytearray(_factory_bytes(w, "REGION.KWI")); region[30000:30010] = b"OUR ROUTES"   # mostly factory, not listed
+    puts = [f"/ALLDATA.KWI={o('ALLDATA.KWI', alldata)}", f"/REGION.KWI={o('REGION.KWI', bytes(region))}"]
     build(L, os.path.join(w, "built.iso"), put=puts + [
         f"/INDEXDAT.KWI={o('INDEXDAT.KWI', bytes(indexdat))}",
         f"/COVERAGE/AU.BMP={o('AU.BMP', bmp(rnd(20000)))}", f"/COVERAGE/WA.BMP={o('WA.BMP', bmp(rnd(20000)))}",
@@ -215,6 +218,18 @@ def main():
     vol = sorted("/".join(k) for k, _ in r["volume"])
     check(vol == ["fsd/fs_id", "fsd/lv_id", "iso/volume_id", "iuvd/lv_id", "joliet/volume_id", "lvd/lv_id",
                   "udf_pvd/volume_id"], f"1 volume fields that change: {vol}")
+    zp = os.path.join(w, "built-release.zip"); unz = os.path.join(w, "unzipped")
+    if os.path.exists(zp):
+        import zipfile
+        with zipfile.ZipFile(zp) as zf:
+            names = zf.namelist(); zf.extractall(unz)
+        code, log = run([sys.executable, os.path.join(unz, "built-release", "splice_disc.py"), fac, "-o",
+                         os.path.join(w, "zip.iso")], cwd=w)
+        check(sorted(names) == sorted("built-release/" + n for n in os.listdir(rel)) and code == 0
+              and sha(os.path.join(w, "zip.iso")) == r["output"]["sha256"],
+              f"1 built-release.zip holds built-release/ ({len(names)} files) and its splice rebuilds the image")
+    else:
+        check(False, "1 built-release.zip written")
     for py in a.python:
         out = os.path.join(w, "py.iso")
         code, log = run([py, os.path.join(rel, "splice_disc.py"), fac, "-o", out, "--force"])

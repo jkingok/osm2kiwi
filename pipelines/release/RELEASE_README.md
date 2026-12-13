@@ -13,7 +13,8 @@ map disc that came with your car, on your own computer, in one step.
   (volume `@@FACTORY_VOLUME@@`); another edition of the same family may work too (see step 2). Any file name is fine.
 - @@PYTHON@@: already on macOS (with the command line tools) and Linux; on Windows install it from
   [python.org](https://www.python.org/downloads/) (nothing else to install).
-- Every file of this release in one folder, and about @@OUTPUT_SIZE@@ bytes of free space for the new image.
+- This release unzipped (`@@STEM@@-release.zip` holds one folder with every file), and about @@OUTPUT_SIZE@@ bytes
+  of free space for the new image.
 
 | File | What it is |
 |---|---|
