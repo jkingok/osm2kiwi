@@ -10,15 +10,16 @@ map disc that came with your car, on your own computer, in one step.
 ## What you need
 
 - The factory map DVD from your car, read into an image file. This release was made from **@@FACTORY_LABEL@@**
-  (@@FACTORY_SIZE@@ bytes, sha256 `@@FACTORY_SHA256@@`). Any file name is fine.
-- Python 3.8 or later: already on macOS and Linux; on Windows install it from
+  (volume `@@FACTORY_VOLUME@@`); another edition of the same family may work too (see step 2). Any file name is fine.
+- @@PYTHON@@: already on macOS (with the command line tools) and Linux; on Windows install it from
   [python.org](https://www.python.org/downloads/) (nothing else to install).
 - Every file of this release in one folder, and about @@OUTPUT_SIZE@@ bytes of free space for the new image.
 
 | File | What it is |
 |---|---|
-| `@@STEM@@.recipe.json` | how to put the image together |
-| `splice_disc.py` | the tool that does it |
+| `@@STEM@@.recipe.json` | the list of files on the new disc and where each comes from |
+| `splice_disc.py` | the tool that puts the image together |
+| `iso_build.py`, `iso_profile.py` | the disc image reader and writer it uses |
 @@PARTS@@
 | `SHA256SUMS` | checksums of all of the above |
 
@@ -43,13 +44,20 @@ python3 splice_disc.py /path/to/factory.iso
 ```
 
 On Windows the command is `py splice_disc.py C:\path\to\factory.iso`. Without a path, it asks for one (you can drag
-the file into the window). It checks the downloaded files and your factory image, writes `@@OUTPUT@@` into the
-current folder (`-o` chooses another name), and checks the result. It ends with `OK:` and the image's sha256,
-`@@OUTPUT_SHA256@@`.
+the file into the window). It reads the file system of your factory image and makes a new image in the current folder
+(`-o` chooses another name):
 
-If your factory image is not the one above, the tool says so and still tries; it only gives you an image when the
-result is exactly right. A different disc of the same family usually fails here: the release then cannot be used
-with it.
+- @@TAKE@@ files (the unit's software, voice and symbols) are taken from your factory disc as they are;
+- @@PATCH@@ files (the map file, ALLDATA.KWI, and the index header) are put together from pieces of your factory
+  file and the downloaded data; each piece is checked against the factory disc this release was made from;
+- every other file (map coverage pictures, route data, search indexes, the source list) comes from the download.
+
+It ends with `OK:` when the image is identical to the one built for this release (sha256 `@@OUTPUT_SHA256@@`).
+
+If your factory disc is another edition, it says which files or pieces differ, looks for pieces that moved, uses your
+files where they differ, and still writes the image, ending with a warning that it is not identical. Such an image is
+untested: try it in the car as below, with your factory disc at hand. It stops without an image only when it cannot
+make one (a file it needs is missing from your disc, a download is damaged or incomplete, or the disk is full).
 
 ## 3. Burn and try it
 

@@ -2,8 +2,10 @@
 
 A built disc image holds the unit's own software, voice, symbols and parts of the factory map file, so the image itself
 is never shared. Instead, the `release` stage of [pipelines/au/build_all.sh](/pipelines/au/build_all.sh) and
-[pipelines/wa/build_all.sh](/pipelines/wa/build_all.sh) writes a folder that holds only what is not on the factory disc,
-plus a small tool that puts the image together on the downloader's computer from their own factory disc image.
+[pipelines/wa/build_all.sh](/pipelines/wa/build_all.sh) writes a folder that holds our files and a list of the rest,
+plus a small tool that puts the image together on the downloader's computer from their own factory disc image. That is
+much quicker than a build: it reads the factory image's file system, copies or patches files and writes a new image
+with [iso_build.py](/src/disc/iso_build.py), the same writer the `assemble` stage uses.
 
 ## What the release folder holds
 
@@ -12,29 +14,36 @@ the `assemble` stage:
 
 | File | What it is |
 |---|---|
-| `<image>.recipe.json` | how to rebuild the image byte for byte: ranges to copy from the factory image, fills, and literal data; sha256 of the expected factory image, of the factory bytes used and of the result |
-| `<image>.data.000`, `.001`, ... | the literal data, zlib-compressed, in parts of at most 1 GiB (GitHub allows up to 2 GiB per release file) |
-| [splice_disc.py](/pipelines/release/splice_disc.py) | the downloader's tool: Python 3.8 or later, standard library only, on macOS, Windows and Linux |
+| `<image>.recipe.json` | every file of the image and where it comes from (below), the factory files left off, the volume fields that change (the disc's own volume id), and the sha256 of the image |
+| `<image>.data.000`, `.001`, ... | our bytes, xz-compressed in independent 32 MiB frames, in parts of at most 1 GiB (GitHub allows up to 2 GiB per release file) |
+| [splice_disc.py](/pipelines/release/splice_disc.py), [iso_build.py](/src/disc/iso_build.py), [iso_profile.py](/src/disc/iso_profile.py) | the downloader's tool: Python 3.9 or later, standard library only, on macOS, Windows and Linux |
 | `README.md` | instructions for the downloader, from [RELEASE_README.md](/pipelines/release/RELEASE_README.md) |
 | `SHA256SUMS` | checksums of the files above |
 
-What counts as "not on the factory disc" is decided byte by byte against the factory image, not from a list of files:
+Each file of the built image is put in one of four lists by comparing it with the factory file of the same path:
 
-- a 2048-byte sector that exists anywhere on the factory disc is copied from it (firmware, voice, the ALLDATA support
-  tail even after it moves, any factory file kept as it is);
-- a sector of one repeated byte is a fill;
-- any other sector is compared with its factory counterpart (the sector at the same place, or the continuation of the
-  copied block before or after it). When at least half of it is equal (patched headers and tables, file system
-  records, the first sector of a moved block), only the bytes that differ are shipped; otherwise runs of 32 or more
-  equal bytes are still copied and the rest is shipped.
+| List | Which files | What the release holds |
+|---|---|---|
+| take | identical to the factory file (`LOADING.KWI`, firmware, voice, symbols, kept indexes) | its size and sha256 |
+| patch | a changed factory file of which at least half, or 64 KiB, can be copied (`ALLDATA.KWI`, `INDEXDAT.KWI`) | pieces to copy from the factory file (offset, length, sha256) and our pieces |
+| replace | any other changed factory file (`COVERAGE/` pictures, `REGION.KWI`, rebuilt indexes) | the whole file |
+| new | not on the factory disc (`ZSOURCE/`, new indexes) | the whole file |
 
-So the data never holds a factory sector or a 32-byte run of factory bytes at its counterpart place. The stage also
-writes `WORK/release_report.tsv`, which lists per disc file how many bytes come from the factory disc and how many are
-shipped (and of those, how many sit inside factory-derived sectors, such as the ALLDATA header and management frame).
-Read it before publishing; it stays out of the release folder.
+Factory files that are not on the built image are listed as dropped. Patch pieces are found by whole 2048-byte blocks
+anywhere in the factory file (so the ALLDATA support tail is found after it moves) and, inside a block that is at least
+half the same as its factory counterpart, by runs of 32 or more equal bytes that are not all one byte value (patched
+headers and tables). The rest of a patched file is shipped. A replaced file is shipped whole even where small parts of
+it match the factory file, such as the header and colour table of a coverage picture.
+
+The stage also writes `WORK/release_report.tsv`, which lists per disc file its list, its size, how many bytes come
+from the factory disc and how many are shipped. Read it before publishing; it stays out of the release folder.
 
 Last, the stage runs the release's own `splice_disc.py` on your factory image into a temporary file and checks that it
 reproduces the built image exactly (`RELEASE_SELFTEST=0` skips this; it needs room for one more image).
+
+`make_release.py --compress zstd` ships zstd frames instead of xz. Those need Python 3.14 or later, or the
+`zstandard` package, on both sides; xz is in every Python 3, including the 3.9 that comes with macOS's command line
+tools. `--compress zlib` is quickest to make and largest.
 
 ## Run it
 
@@ -42,21 +51,27 @@ reproduces the built image exactly (`RELEASE_SELFTEST=0` skips this; it needs ro
 kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env release     # after assemble
 ```
 
-A full build runs it between `assemble` and `verify`. To check the tools themselves on synthetic images (no factory
-data, a few seconds): `uv run kiwi-tools/pipelines/release/selftest_release.py`.
+A full build runs it between `assemble` and `verify`. To check the tools themselves on synthetic discs (no factory
+data, a few seconds; `--python` also runs the splice with another Python):
+`uv run kiwi-tools/pipelines/release/selftest_release.py`.
 
 ## Publish it
 
 Upload every file in the release folder as an asset of one release (for example a GitHub Release) and say which
 factory disc it needs; the README in the folder already does. Each image gets its own recipe and data file names, so
-two discs can share one release page. The zlib parts can differ in bytes between machines (zlib versions differ), but
-the recipe checks the uncompressed data, so use the folder from one build as a whole.
+two discs can share one release page. Compressed bytes can differ between library versions, but the recipe checks each
+frame's uncompressed sha256, so use the folder from one build as a whole.
 
 ## What the downloader does
 
 1. Makes an image of their factory disc ([factory-disc.md](/docs/guide/factory-disc.md); any file name).
 2. In the release folder: `python3 splice_disc.py /path/to/factory.iso` (Windows: `py splice_disc.py C:\path\to\factory.iso`).
-   It checks the downloaded parts and their factory image, writes the image, and keeps it only when its sha256 matches.
-   A factory image that differs from the expected one is still tried, with a warning; only the parts the release
-   reads must match.
+   It checks the downloaded parts, checks the taken files and patch pieces against the factory disc the release was
+   made from, writes the image and compares it with the built one.
 3. Burns and checks it ([burning.md](/docs/guide/burning.md)).
+
+A factory disc of another edition gets warnings, not a refusal: a taken file that differs is used as it is, a patch
+piece that is not where expected is looked for at the same place within a block elsewhere in the factory file and used
+where it is found, factory files that the release does not list are left off, and the image is written with a warning
+that it is not identical to the built one. The tool stops without an image only when it cannot make one: a file the
+recipe takes or patches is missing, a data part is missing or damaged, or there is not enough disk space.

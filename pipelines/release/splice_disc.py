@@ -1,330 +1,298 @@
 #!/usr/bin/env python3
-# /// script
-# requires-python = ">=3.8"
-# dependencies = []
-# ///
-"""splice_disc.py - make a map disc image from a kiwi-tools release and your own factory disc image.
+"""splice_disc.py - make the map disc image of this release from your own factory disc image.
 
-  python3 splice_disc.py FACTORY.iso [-o OUT.iso]        (Windows: py splice_disc.py FACTORY.iso)
+  python3 splice_disc.py FACTORY.iso [-o OUT.iso] [--force]        (Windows: py splice_disc.py FACTORY.iso)
 
-FACTORY.iso is an exact image of the map DVD that came with your car; any file name will do. The release holds only
-what is not on that disc. This script copies everything else from your image, writes the new image next to the
-current folder (or to -o), and checks its sha256 against the one recorded in the release before it gives it its
-final name. Nothing is uploaded or downloaded.
+Needs Python 3.9 or later and nothing else (a release with zstd data needs Python 3.14+, or `pip install
+zstandard`), and the files of this release in one folder: <name>.recipe.json, <name>.data.000 ..., iso_build.py
+and iso_profile.py. Your factory image can have any name.
 
-Standalone on purpose: Python 3.8 or later, standard library only, the same on macOS, Windows and Linux. It runs from
-the release folder (it finds the *.recipe.json and *.data.NNN files next to itself), so unlike the other kiwi-tools
-scripts it does not look for the repository.
+The recipe lists every file of the new disc: files taken from your factory disc as they are, files patched from
+pieces of a factory file and our own bytes, files replaced or added in full. This script reads the file system of
+your factory image, checks the files and pieces it needs against the maker's factory disc, writes the new image
+with iso_build.py (the tool that built the maker's image) and compares it with the maker's image.
 
-Options:
-  -o OUT.iso        where to write the image (default: the name the release gives it, in the current folder)
-  --recipe FILE     which recipe to use when the folder holds more than one
-  --force           overwrite OUT.iso if it exists
-  --skip-checks     skip the sha256 checks of the downloaded parts and of your factory image before splicing
-                    (the finished image is always checked)
+A factory disc that is not the same as the maker's gets warnings, not a refusal: a taken file that differs is used
+as it is, a patch piece that moved is looked for, and if the image is not identical to the maker's in the end you
+are told so and keep it to try. It stops only when it cannot make an image at all (a file it needs is missing, a
+download is damaged, or the disk is full).
 """
-import argparse
-import hashlib
-import json
-import os
-import shutil
 import sys
-import time
-import zlib
+if sys.version_info < (3, 9):
+    sys.exit("splice_disc.py needs Python 3.9 or later (you have %d.%d); see python.org/downloads" % sys.version_info[:2])
+import argparse, contextlib, glob, hashlib, io, json, lzma, os, shutil, types, zlib
 
-FORMAT = "kiwi-splice-1"
-BUF = 8 << 20
-POPCOUNT = [bin(x).count("1") for x in range(256)]
-BIT = {1 << k: k for k in range(8)}
-
-
-def say(msg=""):
-    print(msg, flush=True)
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+SS = 2048
+FORMAT = "kiwi-release-2"
+STEP = 8 << 20
 
 
-def fail(msg):
-    say("")
-    say("ERROR: " + msg)
-    sys.exit(1)
+def say(*a): print(*a, flush=True)
 
 
-def human(n):
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1000 or unit == "GB":
-            return ("%d %s" % (n, unit)) if unit == "B" else ("%.2f %s" % (n, unit))
-        n /= 1000.0
+class Stop(Exception):
+    pass
 
 
-class Progress:
-    def __init__(self, label, total):
-        self.label, self.total, self.done, self.t0, self.last = label, max(total, 1), 0, time.time(), 0.0
-
-    def add(self, n):
-        self.done += n
-        now = time.time()
-        if now - self.last >= 2 or self.done >= self.total:
-            self.last = now
-            pct = 100.0 * self.done / self.total
-            sys.stdout.write("\r  %s: %5.1f%% of %s" % (self.label, pct, human(self.total)))
-            sys.stdout.flush()
-
-    def end(self):
-        sys.stdout.write("\r  %s: done, %s in %.0f s%s\n" % (self.label, human(self.total), time.time() - self.t0, " " * 10))
-        sys.stdout.flush()
-
-
-def sha256_file(path, label):
-    size = os.path.getsize(path)
-    p = Progress(label, size)
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while True:
-            b = f.read(BUF)
-            if not b:
-                break
-            h.update(b)
-            p.add(len(b))
-    p.end()
-    return h.hexdigest()
+def decompressor(kind):
+    if kind == "xz": return lambda b, n: lzma.decompress(b)
+    if kind == "zlib": return lambda b, n: zlib.decompress(b)
+    if kind == "zstd":
+        try:
+            from compression import zstd                   # Python 3.14+
+            return lambda b, n: zstd.decompress(b)
+        except ImportError:
+            pass
+        try:
+            import zstandard
+            return lambda b, n: zstandard.ZstdDecompressor().decompress(b, max_output_size=n)
+        except ImportError:
+            raise Stop("this release's data is zstd-compressed: use Python 3.14 or later, "
+                       "or install the zstandard package (python3 -m pip install zstandard) and run this again")
+    raise Stop(f"unknown compression {kind!r}: this release needs a newer splice_disc.py")
 
 
-class DataStream:
-    """The release's literal bytes: its parts read in order, decompressed, as one stream."""
+class Data:
+    """Our bytes: independently compressed frames spread over the data parts; read by offset."""
+    def __init__(self, d, folder):
+        self.d = d; self.dec = decompressor(d["compression"]); self.frame = d["frame"]
+        self.parts = [os.path.join(folder, p["name"]) for p in d["parts"]]
+        self.starts, pos = [], 0                       # where each part starts in the compressed stream
+        for p in d["parts"]: self.starts.append(pos); pos += p["size"]
+        self.cpos, pos = [], 0                         # where each frame starts in the compressed stream
+        for f in d["frames"]: self.cpos.append(pos); pos += f[1]
+        self.cache = (-1, b"")
 
-    def __init__(self, paths, compression):
-        if compression not in ("zlib", "none"):
-            fail("this release uses compression '%s', which this script does not know; download the splice_disc.py "
-                 "that came with it" % compression)
-        self.paths, self.i, self.f = list(paths), 0, None
-        self.z = zlib.decompressobj() if compression == "zlib" else None
-        self.flushed = False
-        self.buf, self.pos = b"", 0
-        self.sha = hashlib.sha256()
+    def check(self):
+        bad = []
+        for p, path in zip(self.d["parts"], self.parts):
+            if not os.path.isfile(path): bad.append(f"{p['name']} is missing")
+            elif os.path.getsize(path) != p["size"]:
+                bad.append(f"{p['name']} has {os.path.getsize(path):,} bytes, not {p['size']:,} (download it again)")
+        if bad: raise Stop("the release is not complete:\n  " + "\n  ".join(bad))
 
-    def _raw(self):
-        while True:
-            if self.f is None:
-                if self.i >= len(self.paths):
-                    return b""
-                self.f = open(self.paths[self.i], "rb")
-                self.i += 1
-            b = self.f.read(BUF)
-            if b:
-                return b
-            self.f.close()
-            self.f = None
+    def _raw(self, pos, n):
+        out = bytearray()
+        while n:
+            i = max(k for k, s in enumerate(self.starts) if s <= pos)
+            with open(self.parts[i], "rb") as f:
+                f.seek(pos - self.starts[i]); c = f.read(min(n, self.d["parts"][i]["size"] - (pos - self.starts[i])))
+            if not c: raise Stop(f"{self.d['parts'][i]['name']} ends early (download it again)")
+            out += c; pos += len(c); n -= len(c)
+        return bytes(out)
 
-    def _more(self):
-        if self.z is None:
-            return self._raw()
-        if self.z.unconsumed_tail:
-            return self.z.decompress(self.z.unconsumed_tail, BUF)
-        raw = self._raw()
-        if raw:
-            return self.z.decompress(raw, BUF)
-        if not self.flushed:
-            self.flushed = True
-            return self.z.flush()
-        return None
+    def _frame(self, k):
+        if self.cache[0] != k:
+            usize, csize, sha = self.d["frames"][k]
+            try: b = self.dec(self._raw(self.cpos[k], csize), usize)
+            except (lzma.LZMAError, zlib.error, ValueError, RuntimeError) as e: b = repr(e).encode()
+            if len(b) != usize or hashlib.sha256(b).hexdigest() != sha:
+                part = max(i for i, s in enumerate(self.starts) if s <= self.cpos[k])
+                raise Stop(f"{self.d['parts'][part]['name']} is damaged (download it again)")
+            self.cache = (k, b)
+        return self.cache[1]
 
-    def read(self, n):
-        out = []
-        while n > 0:
-            if self.pos >= len(self.buf):
-                more = self._more()
-                if more is None or (more == b"" and self.z is None):
-                    fail("the release data ended early: a data part is missing or damaged (download it again)")
-                self.buf, self.pos = more, 0
-                continue
-            take = self.buf[self.pos:self.pos + n]
-            self.pos += len(take)
-            n -= len(take)
-            out.append(take)
-        b = b"".join(out)
-        self.sha.update(b)
-        return b
+    def ranges(self, off, n):
+        while n:
+            k, o = divmod(off, self.frame); b = self._frame(k)[o:o + n]
+            if not b: raise Stop("the recipe asks for more data than the release has")
+            yield b; off += len(b); n -= len(b)
 
 
-def find_recipe(folder, given):
-    if given:
-        return given
-    found = sorted(f for f in os.listdir(folder) if f.endswith(".recipe.json"))
-    if not found:
-        fail("no *.recipe.json next to this script in %s; run it from the release folder you downloaded" % folder)
-    if len(found) > 1:
-        fail("this folder holds more than one release (%s); choose one with --recipe" % ", ".join(found))
-    return os.path.join(folder, found[0])
+class Factory:
+    def __init__(self, path):
+        import iso_build
+        self.path = path
+        try:
+            with contextlib.redirect_stdout(io.StringIO()): self.L = iso_build.layout_of(path)
+        except Exception as e:
+            raise Stop(f"cannot read the file system of {path} ({type(e).__name__}: {e}); is it an image of the "
+                       f"factory map DVD, read in full?")
+        self.f = open(path, "rb"); self.files = {}
+        def walk(n, pre):
+            p = pre + "/" + n["name"] if pre or n["name"] else ""
+            if n["dir"]:
+                for c in n["children"]: walk(c, p)
+            else: self.files[p] = (n["src"]["ref"][0] * SS, n["src"]["ref"][1])
+        walk(self.L["tree"], "")
+
+    def ranges(self, path, off, n):
+        s, size = self.files[path]
+        if off < 0 or off + n > size: raise Stop(f"{path} on your factory disc is too short for this release")
+        while n:
+            self.f.seek(s + off); c = self.f.read(min(STEP, n))
+            if not c: raise Stop(f"your factory image ends inside {path} (was the whole disc read?)")
+            yield c; off += len(c); n -= len(c)
+
+    def sha(self, path, off=0, n=None):
+        h = hashlib.sha256()
+        for c in self.ranges(path, off, self.files[path][1] - off if n is None else n): h.update(c)
+        return h.hexdigest()
 
 
-def ask_factory_path():
-    say("Which file is the image of your factory map disc?")
-    say("(Tip: drag the file into this window, then press Enter.)")
+def relocate(fac, path, pieces):
+    """Look for copy pieces that are not where the recipe says: at the same place within a 2048-byte block, matched by
+    the hash of their first (up to) 2048 bytes, confirmed by the hash of the whole piece. {piece index: new offset}"""
+    size, s0 = fac.files[path][1], fac.files[path][0]
+    want = {}
+    for i, p in pieces:
+        want.setdefault((p[1] % SS, min(p[2], SS)), {}).setdefault(p[4], []).append((i, p))
+    found = {}
+    for (mod, n), heads in want.items():
+        for off in range(mod, size - n + 1, SS):
+            fac.f.seek(s0 + off)
+            for i, p in heads.get(hashlib.sha256(fac.f.read(n)).hexdigest()[:16], []):
+                if i not in found and off + p[2] <= size and fac.sha(path, off, p[2]) == p[3]:
+                    found[i] = off
+            if len(found) == len(pieces): return found
+    return found
+
+
+class Out:
+    """One file of the new disc, written by iso_build.py when it gets there."""
+    def __init__(self, e, fac, data, note):
+        self.e, self.fac, self.data, self.note, self.size = e, fac, data, note, e["size"]
+
+    def copy_to(self, w):
+        e = self.e; self.note(e["path"])
+        if e["how"] in ("new", "replace"):
+            for c in self.data.ranges(e["data"], e["size"]): w.write(c)
+            return
+        for p in e["pieces"]:
+            src = self.fac.ranges(e["path"], p[1], p[2]) if p[0] == "copy" else self.data.ranges(p[1], p[2])
+            for c in src: w.write(c)
+
+
+def find_recipe(path):
+    if path: return path
+    found = sorted(glob.glob(os.path.join(HERE, "*.recipe.json")))
+    if len(found) != 1:
+        raise Stop("put splice_disc.py in the folder with the release's .recipe.json file" if not found else
+                   "more than one .recipe.json here: choose one with --recipe")
+    return found[0]
+
+
+def ask_path():
+    try: p = input("Path to your factory disc image (you can drag the file here): ").strip()
+    except EOFError: p = ""
+    if len(p) > 1 and p[0] == p[-1] and p[0] in "'\"": p = p[1:-1]
+    return p.replace("\\ ", " ") if not os.path.exists(p) else p
+
+
+def splice(a):
+    import iso_build
+    recipe_path = find_recipe(a.recipe)
+    with open(recipe_path, encoding="utf-8") as f: r = json.load(f)
+    if r.get("format") != FORMAT:
+        raise Stop(f"{os.path.basename(recipe_path)} is not a {FORMAT} recipe: use the splice_disc.py from the same release")
+    say(r["title"])
+    folder = os.path.dirname(os.path.abspath(recipe_path))
+    out = os.path.abspath(a.output or os.path.join(os.getcwd(), r["output"]["name"]))
+    if os.path.exists(out) and not a.force: raise Stop(f"{out} already exists (use --force to replace it)")
+    if not os.path.isfile(a.factory): raise Stop(f"no such file: {a.factory}")
+    if os.path.abspath(a.factory) == out: raise Stop("the output would overwrite your factory image: choose -o")
+    free = shutil.disk_usage(os.path.dirname(out)).free
+    if free < r["output"]["size"] + (64 << 20):
+        raise Stop(f"not enough free space in {os.path.dirname(out)}: {free:,} bytes free, about "
+                   f"{r['output']['size']:,} needed")
+    data = Data(r["data"], folder); data.check()
+
+    say(f"reading {a.factory}")
+    fac = Factory(a.factory); warn = []
+    vol = fac.L["volume"]["udf_pvd"]["volume_id"]
+    if vol != r["factory"]["volume_id"]:
+        warn.append(f"your factory disc is {vol}; this release was made from {r['factory']['volume_id']}")
+    need = [e["path"] for e in r["files"] if e["how"] in ("take", "patch")]
+    missing = [p for p in need if p not in fac.files]
+    if missing:
+        raise Stop("your factory disc does not have these files, which this release needs:\n  " + "\n  ".join(missing))
+
+    if not a.skip_checks:
+        say("checking the files and pieces taken from your factory disc")
+        for e in r["files"]:
+            if e["how"] == "take":
+                if fac.files[e["path"]][1] != e["size"] or fac.sha(e["path"]) != e["sha256"]:
+                    warn.append(f"{e['path']} is not the same as on the maker's factory disc; yours is used as it is")
+            elif e["how"] == "patch":
+                bad = [(i, p) for i, p in enumerate(e["pieces"]) if p[0] == "copy" and
+                       (p[1] + p[2] > fac.files[e["path"]][1] or fac.sha(e["path"], p[1], p[2]) != p[3])]
+                if not bad: continue
+                say(f"  {len(bad)} piece(s) of {e['path']} are not where expected; looking for them")
+                moved = relocate(fac, e["path"], bad)
+                for i, off in moved.items(): e["pieces"][i][1] = off
+                lost = [p for i, p in bad if i not in moved]
+                if moved:
+                    warn.append(f"{e['path']}: {len(moved)} piece(s) found at another place on your factory disc")
+                if lost:
+                    warn.append(f"{e['path']}: {len(lost)} piece(s) ({sum(p[2] for p in lost):,} bytes) differ from the "
+                                f"maker's factory disc and were not found elsewhere; your bytes are used as they are")
+                    for p in lost:   # a piece past the end of the file cannot be read at all
+                        if p[1] + p[2] > fac.files[e["path"]][1]:
+                            raise Stop(f"{e['path']} on your factory disc is too short for this release")
+    for w in warn: say("WARNING:", w)
+
+    L = fac.L
+    for key, value in r["volume"]:
+        d = L["volume"]
+        for k in key[:-1]: d = d[k]
+        d[key[-1]] = value
+    keep = {e["path"] for e in r["files"]}
+    extra = [p for p in fac.files if p not in keep and p not in r["drop"]]
+    if extra:
+        say(f"note: {len(extra)} file(s) on your factory disc are not on the maker's and are left out: "
+            + ", ".join(extra[:5]) + (" ..." if len(extra) > 5 else ""))
+    drop = [p for p in fac.files if p not in keep]
+
+    def note(path):   # iso_build's own output is captured below; this goes to the terminal
+        print(f"  writing {path}", file=sys.__stdout__, flush=True)
+    puts = [(e["path"], Out(e, fac, data, note)) for e in r["files"] if e["how"] != "take"]
+    partial = out + ".partial"
+    say(f"writing {out}")
+    log = io.StringIO()
     try:
-        p = input("> ").strip()
-    except EOFError:
-        p = ""
-    if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'":
-        p = p[1:-1]
-    return p.replace("\\ ", " ") if os.sep == "/" else p
+        with contextlib.redirect_stdout(log):
+            iso_build.cmd_build(types.SimpleNamespace(layout=L, out=partial, put=None, put_dir=None, prune=False,
+                                                      drop=drop, size_limit="none", version_text=None,
+                                                      put_obj=puts, no_manifest=True))
+    except BaseException:
+        if os.path.exists(partial): os.remove(partial)
+        sys.stdout.write(log.getvalue()); raise
+    say("checking the new image")
+    h = hashlib.sha256(); size = 0
+    with open(partial, "rb") as f:
+        for c in iter(lambda: f.read(STEP), b""): h.update(c); size += len(c)
+    os.replace(partial, out)
+    sha = h.hexdigest()
+    if sha == r["output"]["sha256"]:
+        say(f"OK: {out}\n    identical to the maker's image (sha256 {sha})")
+        return 0
+    say(f"WARNING: {out} is not identical to the maker's image (sha256 {sha}, {size:,} bytes; the maker's is "
+        f"{r['output']['sha256']}, {r['output']['size']:,} bytes).")
+    say("    That is expected when your factory disc differs (see the warnings above). The image may still work:"
+        "\n    try it in the car with your factory disc at hand, as the README says.")
+    return 2
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Make a map disc image from this release and your factory disc image.")
-    ap.add_argument("factory_iso", nargs="?", help="image of your factory map disc (any file name)")
-    ap.add_argument("-o", "--out", help="output image (default: the release's file name, in the current folder)")
-    ap.add_argument("--recipe", help="recipe file, when the folder holds more than one")
-    ap.add_argument("--force", action="store_true", help="overwrite the output if it exists")
-    ap.add_argument("--skip-checks", action="store_true", help="skip the checks before splicing (the result is always checked)")
+    ap = argparse.ArgumentParser(description="Make this release's map disc image from your own factory disc image.")
+    ap.add_argument("factory", nargs="?", help="your factory disc image (any name)")
+    ap.add_argument("-o", "--output", help="where to write the new image (default: the release's image name, here)")
+    ap.add_argument("--recipe", help="the .recipe.json to use (default: the one beside this script)")
+    ap.add_argument("--force", action="store_true", help="replace the output if it exists")
+    ap.add_argument("--skip-checks", action="store_true", help="don't check the factory files first (faster)")
     a = ap.parse_args()
-
-    here = os.path.dirname(os.path.abspath(__file__))
-    recipe_path = find_recipe(here, a.recipe)
+    if not a.factory: a.factory = ask_path()
     try:
-        with open(recipe_path, "r", encoding="utf-8") as f:
-            R = json.load(f)
-    except (OSError, ValueError) as e:
-        fail("cannot read %s: %s" % (recipe_path, e))
-    if R.get("format") != FORMAT:
-        fail("%s is in format '%s'; this script reads '%s'" % (recipe_path, R.get("format"), FORMAT))
-    rdir = os.path.dirname(os.path.abspath(recipe_path))
-    out_info, fac, data, ops = R["output"], R["factory"], R["data"], R["ops"]
-
-    say("kiwi-tools disc splice: %s" % R.get("title", out_info["name"]))
-    say("")
-
-    # 1. the release's own files
-    parts = []
-    for p in data["parts"]:
-        path = os.path.join(rdir, p["name"])
-        if not os.path.isfile(path):
-            fail("missing release file %s (download every %s.data.* file into %s)" % (p["name"], R["stem"], rdir))
-        if os.path.getsize(path) != p["size"]:
-            fail("%s is %d bytes, expected %d: the download is incomplete, download it again" % (p["name"], os.path.getsize(path), p["size"]))
-        parts.append(path)
-    if not a.skip_checks:
-        say("Checking the release files")
-        for p, path in zip(data["parts"], parts):
-            if sha256_file(path, p["name"]) != p["sha256"]:
-                fail("%s is damaged (sha256 differs); download it again" % p["name"])
-
-    # 2. your factory disc image
-    fpath = a.factory_iso or ask_factory_path()
-    if not fpath or not os.path.isfile(fpath):
-        fail("no such file: %r. Give the path of your factory disc image, for example:\n"
-             "  python3 splice_disc.py \"/path/to/factory disc.iso\"" % fpath)
-    fsize = os.path.getsize(fpath)
-    need = max([op[1] + op[2] for op in ops if op[0] in "FX"] or [0])
-    if fsize < need:
-        fail("%s is %s, smaller than the factory disc this release needs (%s, sha256 %s). Is it the right disc, "
-             "and a complete image?" % (fpath, human(fsize), human(fac["size"]), fac["sha256"]))
-    say("")
-    say("Your factory disc image: %s (%s)" % (fpath, human(fsize)))
-    if not a.skip_checks:
-        got = sha256_file(fpath, "sha256")
-        if got == fac["sha256"] and fsize == fac["size"]:
-            say("  matches the factory disc this release was made from (%s)" % fac.get("label", "factory disc"))
-        else:
-            say("  WARNING: it differs from the factory disc this release was made from")
-            say("    expected %s, %d bytes (%s)" % (fac["sha256"], fac["size"], fac.get("label", "")))
-            say("    yours    %s, %d bytes" % (got, fsize))
-            say("  Trying anyway: only the parts the release uses have to match, and the result is checked.")
-
-    # 3. where to write
-    out = os.path.abspath(a.out or out_info["name"])
-    if os.path.exists(out) and not a.force:
-        fail("%s already exists; delete it, choose another name with -o, or add --force" % out)
-    if os.path.exists(out) and os.path.samefile(out, fpath):
-        fail("the output would overwrite your factory disc image")
-    odir = os.path.dirname(out)
-    if not os.path.isdir(odir):
-        fail("no such folder: %s" % odir)
-    free = shutil.disk_usage(odir).free
-    if free < out_info["size"] + (64 << 20):
-        fail("not enough free space in %s: need %s, have %s" % (odir, human(out_info["size"]), human(free)))
-    tmp = out + ".partial"
-
-    # 4. splice
-    say("")
-    say("Writing %s" % out)
-    total = sum(op[2] if op[0] in "FX" else op[1] for op in ops)
-    if total != out_info["size"]:
-        fail("the recipe is inconsistent (%d bytes of steps for a %d-byte image); download it again" % (total, out_info["size"]))
-    ds = DataStream(parts, data["compression"])
-    sha_out, sha_fac = hashlib.sha256(), hashlib.sha256()
-    prog = Progress("splice", total)
-    try:
-        with open(fpath, "rb") as F, open(tmp, "wb") as W:
-            for op in ops:
-                kind = op[0]
-                if kind == "F":
-                    F.seek(op[1])
-                    left = op[2]
-                    while left:
-                        b = F.read(min(left, BUF))
-                        if not b:
-                            fail("your factory disc image ended early")
-                        sha_fac.update(b); sha_out.update(b); W.write(b)
-                        left -= len(b); prog.add(len(b))
-                elif kind == "D":
-                    left = op[1]
-                    while left:
-                        b = ds.read(min(left, BUF))
-                        sha_out.update(b); W.write(b)
-                        left -= len(b); prog.add(len(b))
-                elif kind == "X":            # a factory sector with some bytes replaced: bitmap, then the new bytes
-                    F.seek(op[1])
-                    b = F.read(op[2])
-                    if len(b) != op[2]:
-                        fail("your factory disc image ended early")
-                    sha_fac.update(b)
-                    bm = ds.read((op[2] + 7) // 8)
-                    new = ds.read(sum(POPCOUNT[x] for x in bm))
-                    b, k = bytearray(b), 0
-                    for i, x in enumerate(bm):
-                        while x:
-                            low = x & -x
-                            b[i * 8 + BIT[low]] = new[k]
-                            k += 1
-                            x ^= low
-                    sha_out.update(b); W.write(b); prog.add(len(b))
-                elif kind == "Z":
-                    left, fill = op[1], bytes([op[2]]) * min(op[1], BUF)
-                    while left:
-                        b = fill[:min(left, BUF)]
-                        sha_out.update(b); W.write(b)
-                        left -= len(b); prog.add(len(b))
-                else:
-                    fail("unknown step '%s' in the recipe; download the splice_disc.py that came with this release" % kind)
-        prog.end()
-
-        # 5. check
-        problems = []
-        if ds.sha.hexdigest() != data["sha256"]:
-            problems.append("the release data is damaged: download the %s.data.* files again" % R["stem"])
-        if sha_fac.hexdigest() != fac["used_sha256"]:
-            problems.append("the parts of your factory disc image that the release uses differ from the expected "
-                            "factory disc (%s): check that it is the right disc and that the image was read without "
-                            "errors" % fac.get("label", fac["sha256"]))
-        if sha_out.hexdigest() != out_info["sha256"] and not problems:
-            problems.append("the result differs from the expected image for an unknown reason")
-        if problems:
-            for p in problems:
-                say("ERROR: " + p)
-            fail("the image is not right, so it was deleted. Do not burn anything from this run.")
-    except BaseException:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        raise
-    if os.path.exists(out):
-        os.remove(out)
-    os.replace(tmp, out)
-    say("")
-    say("OK: %s" % out)
-    say("  %s, sha256 %s (as recorded in the release)" % (human(out_info["size"]), out_info["sha256"]))
-    say("  Burn it to a blank single-layer DVD-R at the slowest speed and verify the disc; see README.md.")
+        return splice(a)
+    except Stop as e:
+        say(f"STOPPED: {e}")
+        return 1
+    except KeyboardInterrupt:
+        say("stopped")
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

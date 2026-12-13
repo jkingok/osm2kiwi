@@ -3,122 +3,96 @@
 # requires-python = ">=3.13"
 # dependencies = ["numpy==2.5.3"]
 # ///
-"""make_release.py - stage a shareable release of a built disc image: only what is not on the factory disc.
+"""make_release.py - stage a shareable release of a built disc image: the files that are ours, a recipe for the rest.
 
-  make_release.py BUILT.iso FACTORY.iso OUTDIR [--title TEXT] [--factory-label TEXT] [--part-size BYTES]
-                  [--report FILE] [--no-self-test]
+  make_release.py BUILT.iso FACTORY.iso OUTDIR [--title TEXT] [--version-text TEXT] [--factory-label TEXT]
+                  [--compress xz|zstd|zlib] [--part-size BYTES] [--patch-min BYTES] [--report FILE] [--no-self-test]
 
-OUTDIR is emptied and then holds, for a GitHub Release or any other download page (every file well under 2 GiB):
-  <name>.recipe.json   how to rebuild BUILT.iso byte for byte: ranges copied from the factory image, fills, literal data
-  <name>.data.000 ...  the literal data, zlib-compressed and split into parts of at most --part-size (default 1 GiB)
-  splice_disc.py       the user's tool (Python 3.8+, standard library only; macOS, Windows, Linux)
-  README.md            for the people who download it ([RELEASE_README.md](/pipelines/release/RELEASE_README.md))
+The recipe works file by file. Each file of BUILT.iso is one of:
+  take     the same file on the factory disc, unchanged (LOADING.KWI, firmware, voice, symbols): nothing shipped;
+  patch    a changed factory file (ALLDATA.KWI, INDEXDAT.KWI): pieces copied from that factory file, each with its
+           offset, length and sha256, and pieces of our own bytes. A piece is found by whole 2048-byte blocks
+           (a block moved by whole blocks, like the ALLDATA support tail, is found where it went) and, in a block
+           that is at least half the same as its factory counterpart, by runs of 32 or more equal bytes;
+  replace  a factory file we ship in full, because less than half of it and less than --patch-min (64 KiB) could
+           be copied (COVERAGE pictures, REGION.KWI, our search indexes);
+  new      a file the factory disc doesn't have (ZSOURCE/, new indexes): shipped in full.
+Factory files that are not on BUILT.iso are listed as dropped, and the volume descriptor fields that differ (the
+disc's own volume id) are listed too, so the user's splice_disc.py can rebuild the image from their own factory
+disc with iso_build.py, the same way the assemble stage did.
+
+OUTDIR is emptied and then holds, for a GitHub Release or any other download page (every file under 2 GiB):
+  <name>.recipe.json    the file list above, the volume fields and the data's frames
+  <name>.data.000 ...   our bytes, in file order, compressed in independent frames of 32 MiB and split into parts of
+                        at most --part-size (default 1 GiB)
+  splice_disc.py, iso_build.py, iso_profile.py   the user's tool (Python 3.9+, standard library; zstd data needs
+                        Python 3.14+ or the zstandard package)
+  README.md             for the people who download it ([RELEASE_README.md](/pipelines/release/RELEASE_README.md))
   SHA256SUMS
-Users run `python3 splice_disc.py <their factory image>` in that folder; the result is checked against BUILT.iso's sha256.
+Users run `python3 splice_disc.py <their factory image>` in that folder. A factory disc that differs from ours gets
+warnings, not a refusal: a taken file that differs is used as it is, a patch piece that moved is looked for and
+used where it is found, and the result is compared with BUILT.iso's sha256.
 
-What goes into the data. Everything else is read from the user's own factory disc:
-  - a 2048-byte sector that is anywhere on the factory disc is copied from there (it is never shipped);
-  - a sector of one repeated byte is written as a fill;
-  - any other sector is compared with its factory counterpart: the factory sector at the same position, and the
-    continuations of the copied runs before and after it (a block moved by whole sectors, like the ALLDATA support
-    tail). If at least half of it equals the best counterpart, it becomes one "X" step: the counterpart is read from
-    the factory disc and only a bitmap of the differing bytes and those bytes are shipped (patched headers, management
-    tables, the edge of a moved block); otherwise runs of 32 or more equal bytes are still copied and the rest is
-    shipped.
-So the release never holds a factory sector, nor a run of 32 bytes equal to the factory bytes at that place, and in
-a factory-derived sector not even one such byte. --report lists, per disc file, how many bytes come from the factory
-disc and how many are shipped.
-
-The last step splices OUTDIR's own splice_disc.py with FACTORY.iso into a temporary image next to OUTDIR and checks it
-(needs room for one more image; --no-self-test skips it). Nothing here reads the clock. The zlib stream can differ
-between zlib builds, so the parts' sha256 are per machine; the recipe also records the sha256 of the uncompressed data.
+The last step splices OUTDIR's own splice_disc.py with FACTORY.iso into a temporary image next to OUTDIR and checks
+it is identical to BUILT.iso (needs room for one more image; --no-self-test skips it). Nothing here reads the clock;
+compressed bytes can differ between library versions, so the recipe also has each frame's uncompressed sha256.
 """
 import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every src/<area>/ importable, sets KIWI_WORK
 _REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
 os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
-import argparse, bisect, hashlib, json, shutil, struct, subprocess, zlib
+import argparse, concurrent.futures, contextlib, hashlib, io, json, lzma, shutil, subprocess, zlib
 import numpy as np
+import iso_build
 
 SS = 2048
-CH = 4096                      # sectors per sequential read (8 MiB)
-MINRUN = 32                    # shortest run of factory bytes taken from the factory disc in a mostly-new sector
-FORMAT = "kiwi-splice-1"
+MINRUN = 32                    # shortest run of equal bytes copied from the factory file inside a changed block
+FRAME = 32 << 20               # uncompressed bytes per independently compressed frame
+FORMAT = "kiwi-release-2"
 HERE = pathlib.Path(__file__).resolve().parent
+TOOLS = [HERE / "splice_disc.py", _REPO / "src/disc/iso_build.py", _REPO / "src/disc/iso_profile.py"]
 
 
-def h64(b):
-    return int.from_bytes(hashlib.blake2b(b, digest_size=8).digest(), "little") | 1      # 0 marks fills
+# ---------------------------------------------------------------- compression
+def compressor(kind):
+    if kind == "xz": return lambda b: lzma.compress(b, preset=6)
+    if kind == "zlib": return lambda b: zlib.compress(b, 9)
+    try:
+        from compression import zstd                       # Python 3.14+
+        return lambda b: zstd.compress(b, level=19)
+    except ImportError:
+        try:
+            import zstandard
+            return lambda b: zstandard.ZstdCompressor(level=19).compress(b)
+        except ImportError:
+            raise SystemExit("--compress zstd needs Python 3.14+ or the zstandard package")
 
 
-def uniform(s):
-    return s.count(s[:1]) == len(s)
-
-
-class Sectors:
-    """Random-access sector reader with read-ahead (one per access pattern, so they don't evict each other)."""
-    def __init__(self, path):
-        self.f = open(path, "rb"); self.n = os.path.getsize(path) // SS; self.base = 0; self.buf = b""
-
-    def get(self, lba):
-        if not 0 <= lba < self.n: return None
-        k = lba - self.base
-        if not 0 <= k < len(self.buf) // SS:
-            self.f.seek(lba * SS); self.buf = self.f.read(256 * SS); self.base = lba; k = 0
-        return self.buf[k * SS:(k + 1) * SS]
-
-
-def chunks(path):
-    with open(path, "rb") as f:
-        i = 0
-        while True:
-            c = f.read(CH * SS)
-            if not c: return
-            yield i, c
-            i += len(c) // SS
-
-
-def index_factory(path):
-    n = os.path.getsize(path) // SS
-    H = np.zeros(n, np.uint64)
-    for i, c in chunks(path):
-        for k in range(len(c) // SS):
-            s = c[k * SS:(k + 1) * SS]
-            if not uniform(s): H[i + k] = h64(s)
-    order = np.argsort(H, kind="stable")
-    return H[order], order
-
-
-def match_sectors(built, factory, Hs, order):
-    """Per built sector: factory LBA with identical bytes (>= 0), -1 none, -2 a fill."""
-    n = os.path.getsize(built) // SS
-    M = np.full(n, -1, np.int64); fac = Sectors(factory); prev = -1
-    for i, c in chunks(built):
-        for k in range(len(c) // SS):
-            s = c[k * SS:(k + 1) * SS]
-            if uniform(s): M[i + k] = -2; prev = -1; continue
-            if prev >= 0 and fac.get(prev + 1) == s:
-                prev += 1; M[i + k] = prev; continue
-            h = np.uint64(h64(s)); j = int(np.searchsorted(Hs, h)); prev = -1
-            while j < len(Hs) and Hs[j] == h:
-                lba = int(order[j])
-                if fac.get(lba) == s: prev = lba; break
-                j += 1
-            M[i + k] = prev
-        print(f"\r  matched {min(i + CH, n):,}/{n:,} sectors", end="", flush=True)
-    print()
-    return M
+def _compress(kind, b):        # top level, so worker processes can run it
+    return compressor(kind)(b)
 
 
 class Data:
-    """Literal bytes: one zlib stream split into parts; sha256 of the uncompressed stream and of each part."""
-    def __init__(self, outdir, stem, part_size):
-        self.dir, self.stem, self.part_size = outdir, stem, part_size
-        self.z = zlib.compressobj(6); self.sha = hashlib.sha256(); self.n = 0
-        self.parts = []; self.f = None
+    """Our bytes as one stream: frames of FRAME bytes compressed in parallel, written in order into parts."""
+    def __init__(self, outdir, stem, part_size, kind):
+        self.dir, self.stem, self.part_size, self.kind = outdir, stem, part_size, kind
+        self.n = 0; self.buf = bytearray(); self.frames = []; self.parts = []; self.f = None
+        self.pool = concurrent.futures.ProcessPoolExecutor(max(1, min(8, os.cpu_count() or 1)))
+        self.pending = []
 
     def write(self, b):
-        self.sha.update(b); self.n += len(b); self._put(self.z.compress(b))
+        self.buf += b; self.n += len(b)
+        while len(self.buf) >= FRAME:
+            self._submit(bytes(self.buf[:FRAME])); del self.buf[:FRAME]
+
+    def _submit(self, raw):
+        self.pending.append((len(raw), hashlib.sha256(raw).hexdigest(), self.pool.submit(_compress, self.kind, raw)))
+        while len(self.pending) > 2 * self.pool._max_workers: self._drain_one()
+
+    def _drain_one(self):
+        n, sha, fut = self.pending.pop(0); c = fut.result()
+        self.frames.append([n, len(c), sha]); self._put(c)
+        print(f"\r  compressed {sum(x[0] for x in self.frames) / 2**20:,.0f} MiB of {self.n / 2**20:,.0f}", end="", flush=True)
 
     def _put(self, c):
         while c:
@@ -130,209 +104,280 @@ class Data:
             if p[1] >= self.part_size: self.f.close(); self.f = None
 
     def close(self):
-        self._put(self.z.flush())
+        if self.buf: self._submit(bytes(self.buf)); self.buf = bytearray()
+        while self.pending: self._drain_one()
+        if self.frames: print()
         if self.f: self.f.close()
-        return [{"name": n, "size": s, "sha256": h.hexdigest()} for n, s, h in self.parts]
+        self.pool.shutdown()
+        return {"compression": self.kind, "frame": FRAME, "size": self.n,
+                "parts": [{"name": n, "size": s, "sha256": h.hexdigest()} for n, s, h in self.parts],
+                "frames": self.frames}
 
 
-def iso_files(path):
-    """(start byte, end byte, path) of every file extent, from the Joliet tree (ISO 9660 names if there is none)."""
-    f = open(path, "rb")
-    def rd(lba, n): f.seek(lba * SS); return f.read(n)
-    root, joliet, lba = None, False, 16
-    while True:
-        d = rd(lba, SS)
-        if len(d) < SS or d[1:6] != b"CD001" or d[0] == 255: break
-        if d[0] == 1 and root is None: root = d[156:190]
-        if d[0] == 2 and d[88:91] in (b"%/@", b"%/C", b"%/E"): root, joliet = d[156:190], True
-        lba += 1
-    out, seen = [], set()
-    def walk(rec, prefix):
-        ext, size = struct.unpack_from("<I", rec, 2)[0], struct.unpack_from("<I", rec, 10)[0]
-        if ext in seen: return
-        seen.add(ext); d = rd(ext, size); i = 0
-        while i < len(d):
-            ln = d[i]
-            if ln == 0: i = (i // SS + 1) * SS; continue
-            r = d[i:i + ln]; name = r[33:33 + r[32]]; i += ln
-            if name in (b"\0", b"\1"): continue
-            name = (name.decode("utf-16-be") if joliet else name.decode("latin-1")).split(";")[0]
-            if r[25] & 2: walk(r, prefix + "/" + name)
-            else:
-                s = struct.unpack_from("<I", r, 2)[0] * SS
-                out.append((s, s + struct.unpack_from("<I", r, 10)[0], prefix + "/" + name))
-    if root: walk(root, "")
-    return sorted(out)
+# ---------------------------------------------------------------- disc files
+class Disc:
+    """An image's files, by disc path, from its layout (the same reader iso_build.py uses)."""
+    def __init__(self, path):
+        with contextlib.redirect_stdout(io.StringIO()): self.L = iso_build.layout_of(path)
+        self.f = open(path, "rb"); self.size = os.path.getsize(path); self.files = {}
+        def walk(n, pre):
+            p = pre + "/" + n["name"] if pre or n["name"] else ""
+            if n["dir"]:
+                for c in n["children"]: walk(c, p)
+            else: self.files[p] = (n["src"]["ref"][0] * SS, n["src"]["ref"][1])
+        walk(self.L["tree"], "")
+
+    def read(self, path, off, n):
+        s, size = self.files[path]; n = max(0, min(n, size - off)); self.f.seek(s + off); return self.f.read(n)
+
+    def chunks(self, path):
+        return self.ranges(path, 0, self.files[path][1])
+
+    def ranges(self, path, off, n, step=8 << 20):
+        s, size = self.files[path]; assert 0 <= off and off + n <= size, (path, off, n)
+        while n:
+            self.f.seek(s + off); c = self.f.read(min(step, n)); assert c, path
+            off += len(c); n -= len(c); yield c
+
+    def sha(self, path):
+        h = hashlib.sha256()
+        for c in self.chunks(path): h.update(c)
+        return h.hexdigest()
 
 
-class Recipe:
-    """Ops in image order, merged; per-file byte counts for the report."""
-    def __init__(self, data, files):
-        self.ops, self.data, self.pos = [], data, 0
-        self.used = hashlib.sha256(); self.used_n = 0
-        self.files = files; self.starts = [s for s, _, _ in files]
-        self.count = {}                       # path -> [factory, fill, shipped in factory-derived sectors, shipped]
-
-    def _tally(self, n, col, p=None):
-        p = self.pos if p is None else p
-        while n > 0:
-            j = bisect.bisect_right(self.starts, p) - 1
-            if j >= 0 and p < self.files[j][1]: name, end = self.files[j][2], self.files[j][1]
-            else:
-                name = "(ISO and UDF file system, padding)"
-                end = self.starts[j + 1] if j + 1 < len(self.starts) else p + n
-            k = min(n, end - p); self.count.setdefault(name, [0, 0, 0, 0])[col] += k; p += k; n -= k
-
-    def F(self, off, b):
-        n = len(b); self.used.update(b); self.used_n += n; self._tally(n, 0)
-        o = self.ops[-1] if self.ops else None
-        if o and o[0] == "F" and o[1] + o[2] == off: o[2] += n
-        else: self.ops.append(["F", off, n])
-        self.pos += n
-
-    def Z(self, n, byte):
-        self._tally(n, 1); o = self.ops[-1] if self.ops else None
-        if o and o[0] == "Z" and o[2] == byte: o[1] += n
-        else: self.ops.append(["Z", n, byte])
-        self.pos += n
-
-    def X(self, off, fac, b, eq):
-        """One sector, mostly factory: its factory counterpart, then a bitmap of the bytes that differ and those bytes."""
-        n = len(b); self.used.update(fac); self.used_n += n
-        diff = ~eq; nd = int(diff.sum())
-        self.data.write(np.packbits(diff, bitorder="little").tobytes() + np.frombuffer(b, np.uint8)[diff].tobytes())
-        self._tally(n - nd, 0); self._tally(nd, 2, self.pos + n - nd)      # (by count; a sector rarely spans two files)
-        self.ops.append(["X", off, n]); self.pos += n
-
-    def D(self, b):
-        n = len(b); self.data.write(b); self._tally(n, 3)
-        o = self.ops[-1] if self.ops else None
-        if o and o[0] == "D": o[1] += n
-        else: self.ops.append(["D", n])
-        self.pos += n
+def volume_diff(a, b, key=()):
+    """[[key path, new value]] for every field of b that differs from a ("places" is worked out again)."""
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
+        return [d for k in b if k != "places" for d in volume_diff(a[k], b[k], key + (k,))]
+    return [] if a == b else [[list(key), b]]
 
 
-def runs(mask):
-    """[(start, end, equal?)] of a boolean array."""
-    cut = np.flatnonzero(np.diff(mask.view(np.int8))) + 1
-    b = [0, *cut.tolist(), len(mask)]
-    return [(b[k], b[k + 1], bool(mask[b[k]])) for k in range(len(b) - 1)]
+def h64(b):
+    return int.from_bytes(hashlib.blake2b(b, digest_size=8).digest(), "little") | 1
 
 
-def f_of(lba, cands, want):
-    return cands[want.index(lba)].get(lba)
+def uniform(b):
+    return b.count(b[:1]) == len(b)
 
 
-def build(built, factory, M, rec):
-    n = len(M); idx = np.arange(n); hit = M >= 0
-    prev = np.maximum.accumulate(np.where(hit, idx, -1))
-    nxt = np.minimum.accumulate(np.where(hit, idx, n)[::-1])[::-1]
-    cands = [Sectors(factory), Sectors(factory), Sectors(factory)]       # same position, after the run before, before the run after
-    for i, c in chunks(built):
-        for k in range(len(c) // SS):
-            j = i + k; s = c[k * SS:(k + 1) * SS]; m = int(M[j])
-            if m >= 0: rec.F(m * SS, s); continue
-            if m == -2: rec.Z(SS, s[0]); continue
-            a = np.frombuffer(s, np.uint8); best = (-1, None, None)
-            want = [j, int(M[prev[j]]) + j - int(prev[j]) if prev[j] >= 0 else None,
-                    int(M[nxt[j]]) - (int(nxt[j]) - j) if nxt[j] < n else None]
-            for lba, r in zip(want, cands):
-                if lba is None or lba in (best[1],): continue
-                f = r.get(lba)
-                if f is None: continue
-                eq = a == np.frombuffer(f, np.uint8); e = int(eq.sum())
-                if e > best[0]: best = (e, lba, eq)
-            e, lba, eq = best
-            if e < MINRUN: rec.D(s); continue
-            if e * 2 >= SS: rec.X(lba * SS, f_of(lba, cands, want), s, eq); continue
-            for x, y, v in runs(eq):
-                if v and y - x >= MINRUN: rec.F(lba * SS + x, s[x:y])
-                else: rec.D(s[x:y])
-        print(f"\r  recipe {min(i + CH, n):,}/{n:,} sectors, {len(rec.ops):,} steps, {rec.data.n / 1e6:,.1f} MB shipped", end="", flush=True)
-    print()
+def pieces_for(built, factory, path):
+    """Pieces of built file `path` against the factory file of the same path: ["copy", factory offset, length]
+    and ["data", length], in file order, merged."""
+    fsize = factory.files[path][1]; bsize = built.files[path][1]
+    nf, nb = (fsize + SS - 1) // SS, (bsize + SS - 1) // SS
+    H = np.zeros(nf, np.uint64)
+    for j, c in enumerate(_blocks(factory, path)):
+        if len(c) == SS and not uniform(c): H[j] = h64(c)
+    order = np.argsort(H, kind="stable"); Hs = H[order]
+    fblock = lambda off: factory.read(path, off, SS)
+    M = np.full(nb, -1, np.int64); prev = -1
+    for j, c in enumerate(_blocks(built, path)):
+        if prev >= 0 and prev + SS < fsize and fblock(prev + SS)[:len(c)] == c:
+            prev += SS; M[j] = prev; continue
+        prev = -1
+        if len(c) == SS and not uniform(c):
+            h = np.uint64(h64(c)); k = int(np.searchsorted(Hs, h))
+            while k < len(Hs) and Hs[k] == h:
+                off = int(order[k]) * SS
+                if fblock(off) == c: prev = off; break
+                k += 1
+        M[j] = prev
+    out = []
+    def add(kind, a, n):
+        if n <= 0: return
+        o = out[-1] if out else None
+        if kind == "data":
+            if o and o[0] == "data": o[1] += n
+            else: out.append(["data", n])
+        elif o and o[0] == "copy" and o[1] + o[2] == a: o[2] += n
+        else: out.append(["copy", a, n])
+    for j in range(nb):
+        if M[j] >= 0:
+            add("copy", int(M[j]), min(SS, bsize - j * SS)); continue
+        c = built.read(path, j * SS, SS); best = None
+        for cand in {int(M[j - 1]) + SS if j and M[j - 1] >= 0 else -1,
+                     int(M[j + 1]) - SS if j + 1 < nb and M[j + 1] >= SS else -1, j * SS}:
+            if 0 <= cand < fsize:
+                f = factory.read(path, cand, len(c))
+                eq = np.frombuffer(f.ljust(len(c), b"\0"), np.uint8) == np.frombuffer(c, np.uint8)
+                if len(f) < len(c): eq[len(f):] = False
+                if best is None or eq.sum() > best[1].sum(): best = (cand, eq)
+        runs = []
+        if best is not None:   # runs of MINRUN+ equal bytes that are not one repeated byte (zero padding is shipped)
+            edges = np.flatnonzero(np.diff(np.concatenate(([0], best[1].astype(np.int8), [0]))))
+            runs = [(int(s), int(e)) for s, e in zip(edges[::2], edges[1::2])
+                    if e - s >= MINRUN and not uniform(c[s:e])]
+        if sum(e - s for s, e in runs) * 2 < len(c):
+            add("data", 0, len(c)); continue
+        k = 0
+        for s, e in runs:
+            add("data", 0, s - k); add("copy", best[0] + s, e - s); k = e
+        add("data", 0, len(c) - k)
+    return out
 
 
+def _blocks(disc, path):
+    rest = b""
+    for c in disc.chunks(path):
+        c = rest + c; k = len(c) // SS * SS
+        for i in range(0, k, SS): yield c[i:i + SS]
+        rest = c[k:]
+    if rest: yield rest
+
+
+# ---------------------------------------------------------------- main
 def sha_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for b in iter(lambda: f.read(1 << 23), b""): h.update(b)
+        for c in iter(lambda: f.read(1 << 23), b""): h.update(c)
     return h.hexdigest()
 
 
-def write_recipe(path, head, ops):
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(head, indent=1)[:-2] + ',\n "ops": [\n')
-        f.write(",\n".join(json.dumps(o, separators=(",", ":")) for o in ops))
-        f.write("\n ]\n}\n")
-
-
 def main():
-    ap = argparse.ArgumentParser(description="Stage a release (only what is not on the factory disc) and its splice script.")
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("built"); ap.add_argument("factory"); ap.add_argument("outdir")
     ap.add_argument("--title", help="one line for the README and the splice script (default: the image name)")
     ap.add_argument("--version-text", default="", help="the disc's VERSION.TXT, for the README")
     ap.add_argument("--factory-label", help="how the README names the factory disc (default: its file name)")
+    ap.add_argument("--compress", default="xz", choices=["xz", "zstd", "zlib"],
+                    help="xz (default) works with any Python 3.9+; zstd needs Python 3.14+ or the zstandard package")
     ap.add_argument("--part-size", type=int, default=1 << 30, help="largest data part in bytes (default 1 GiB)")
-    ap.add_argument("--report", help="per-file TSV of factory and shipped bytes (keep it out of OUTDIR)")
+    ap.add_argument("--patch-min", type=int, default=64 << 10,
+                    help="patch a changed factory file when at least this many bytes of it, or half of it, can be "
+                         "copied from the factory file (default 64 KiB); otherwise ship it in full")
+    ap.add_argument("--report", help="also write a per-file table (TSV) here")
     ap.add_argument("--no-self-test", action="store_true")
     a = ap.parse_args()
-    if not 1 << 20 <= a.part_size < 2 << 30: raise SystemExit("--part-size must be between 1 MiB and 2 GiB")
     for p in (a.built, a.factory):
         if not os.path.isfile(p): raise SystemExit(f"no such image: {p} (run the assemble stage first)")
-        if os.path.getsize(p) % SS: raise SystemExit(f"{p}: size is not a whole number of 2048-byte sectors")
+    if not 0 < a.part_size < 2 << 30: raise SystemExit("--part-size must be under 2 GiB (GitHub's limit per file)")
     stem = pathlib.Path(a.built).stem; out = pathlib.Path(a.outdir)
     if out.exists(): shutil.rmtree(out)
     out.mkdir(parents=True)
 
-    print(f"release: {a.built} against {a.factory} -> {out}")
-    print("  indexing the factory disc"); Hs, order = index_factory(a.factory)
-    print("  matching sectors"); M = match_sectors(a.built, a.factory, Hs, order)
-    data = Data(str(out), stem, a.part_size)
-    rec = Recipe(data, iso_files(a.built))
-    build(a.built, a.factory, M, rec)
-    parts = data.close()
-    assert rec.pos == os.path.getsize(a.built)
-
-    commit = subprocess.run(["git", "-C", str(_REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    built_sha, fac_sha = sha_file(a.built), sha_file(a.factory)
-    label = a.factory_label or pathlib.Path(a.factory).stem
-    head = {"format": FORMAT, "title": a.title or stem, "stem": stem, "version_text": a.version_text,
-            "made_by": f"kiwi-tools {commit or '?'} pipelines/release/make_release.py",
-            "output": {"name": pathlib.Path(a.built).name, "size": os.path.getsize(a.built), "sha256": built_sha},
-            "factory": {"label": label, "size": os.path.getsize(a.factory), "sha256": fac_sha,
-                        "used_bytes": rec.used_n, "used_sha256": rec.used.hexdigest()},
-            "data": {"compression": "zlib", "size": data.n, "sha256": data.sha.hexdigest(), "parts": parts}}
-    write_recipe(out / f"{stem}.recipe.json", head, rec.ops)
-    shutil.copyfile(HERE / "splice_disc.py", out / "splice_disc.py")
-    readme = (HERE / "RELEASE_README.md").read_text(encoding="utf-8")
-    for k, v in {"TITLE": head["title"], "STEM": stem, "OUTPUT": head["output"]["name"], "OUTPUT_SHA256": built_sha,
-                 "OUTPUT_SIZE": f"{head['output']['size']:,}", "VERSION_TEXT": a.version_text or "(see the image)",
-                 "FACTORY_LABEL": label, "FACTORY_SIZE": f"{head['factory']['size']:,}", "FACTORY_SHA256": fac_sha,
-                 "PARTS": "\n".join(f"| `{p['name']}` | map data, part {k + 1} of {len(parts)} ({p['size']:,} bytes) |" for k, p in enumerate(parts)) or "| (no data parts) | |",
-                 "COMMIT": commit or "?"}.items():
-        readme = readme.replace("@@" + k + "@@", v)
-    (out / "README.md").write_text(readme, encoding="utf-8", newline="\n")
-    names = sorted(p.name for p in out.iterdir())
+    print(f"release of {a.built} against {a.factory}")
+    built, factory = Disc(a.built), Disc(a.factory)
+    data = Data(str(out), stem, a.part_size, a.compress)
+    files, report = [], []
+    fsha = {}
+    for path, (_, size) in built.files.items():
+        sha = built.sha(path); e = {"path": path, "how": "new", "size": size, "sha256": sha}
+        if path in factory.files:
+            fsha[path] = factory.sha(path)
+            if fsha[path] == sha: e["how"] = "take"
+            else:
+                pcs = pieces_for(built, factory, path)
+                copied = sum(p[2] for p in pcs if p[0] == "copy")
+                if copied >= min(a.patch_min, size / 2): e["how"], e["pieces"] = "patch", pcs
+                else: e["how"] = "replace"
+        if e["how"] in ("new", "replace"):
+            e["data"] = data.n
+            for c in built.chunks(path): data.write(c)
+            report.append([path, e["how"], size, 0, size])
+        elif e["how"] == "patch":
+            off = 0; copied = 0
+            for p in e["pieces"]:
+                if p[0] == "copy":
+                    h = hashlib.sha256()
+                    for c in factory.ranges(path, p[1], p[2]): h.update(c)
+                    p += [h.hexdigest(), hashlib.sha256(factory.read(path, p[1], min(p[2], SS))).hexdigest()[:16]]
+                    copied += p[2]
+                else:
+                    p[:] = ["data", data.n, p[1]]
+                    for c in built.ranges(path, off, p[2]): data.write(c)
+                off += p[2]
+            report.append([path, "patch", size, copied, size - copied])
+        else:
+            report.append([path, "take", size, size, 0])
+        files.append(e)
+        print(f"\r  {e['how']:<8} {path}{' ' * 20}")
+    drop = [p for p in factory.files if p not in built.files]
+    recipe = {
+        "format": FORMAT, "title": a.title or stem, "stem": stem, "version_text": a.version_text,
+        "made_by": f"kiwi-tools {_commit()}",
+        "output": {"name": pathlib.Path(a.built).name, "size": os.path.getsize(a.built), "sha256": sha_file(a.built)},
+        "factory": {"label": a.factory_label or pathlib.Path(a.factory).stem, "size": factory.size,
+                    "volume_id": factory.L["volume"]["udf_pvd"]["volume_id"]},
+        "volume": volume_diff(factory.L["volume"], built.L["volume"]),
+        "drop": drop,
+        "data": data.close(),
+        "files": files,
+    }
+    for p in drop: report.append([p, "drop", factory.files[p][1], 0, 0])
+    _write_recipe(out / f"{stem}.recipe.json", recipe)
+    for t in TOOLS: shutil.copyfile(t, out / t.name)
+    _readme(out, recipe, a)
     with open(out / "SHA256SUMS", "w", newline="\n") as f:
-        for nm in names: f.write(f"{sha_file(out / nm)}  {nm}\n")
-
+        for p in sorted(out.iterdir()):
+            if p.name != "SHA256SUMS": f.write(f"{sha_file(p)}  {p.name}\n")
+    shipped = sum(r[4] for r in report); took = sum(r[3] for r in report)
+    print(f"release -> {out}: {sum(p.stat().st_size for p in out.iterdir()):,} bytes on disk; "
+          f"{shipped:,} bytes of ours, {took:,} bytes read from the factory disc")
+    for how in ("take", "patch", "replace", "new", "drop"):
+        names = [r[0] for r in report if r[1] == how]
+        if names: print(f"  {how:<8} {len(names):>4}  {', '.join(names[:6])}{' ...' if len(names) > 6 else ''}")
     if a.report:
         with open(a.report, "w", newline="\n") as f:
-            f.write("path\tbytes\tfrom_factory_disc\tfill\tshipped_in_factory_derived_sectors\tshipped_other\n")
-            for name in sorted(rec.count):
-                c = rec.count[name]; f.write(f"{name}\t{sum(c)}\t" + "\t".join(map(str, c)) + "\n")
-    t = [sum(c[k] for c in rec.count.values()) for k in range(4)]
-    print(f"  {len(rec.ops):,} steps; from the factory disc {t[0]:,} B, fills {t[1]:,} B, shipped {t[2] + t[3]:,} B "
-          f"({t[2]:,} B of it inside factory-derived sectors); data parts {sum(p['size'] for p in parts):,} B in {len(parts)} file(s)")
-    for nm in names: print(f"    {nm}  {os.path.getsize(out / nm):,} B")
+            f.write("path\thow\tbytes\tfrom_factory_disc\tshipped\n")
+            for r in report: f.write("\t".join(map(str, r)) + "\n")
+        print(f"  per-file table -> {a.report}")
+    if not a.no_self_test: _self_test(out, a, recipe)
 
-    if not a.no_self_test:
-        tmp = out.parent / f".{stem}.selftest.iso"
-        print(f"  self-test: splicing {a.factory} with the release into {tmp}")
-        r = subprocess.run([sys.executable, str(out / "splice_disc.py"), a.factory, "-o", str(tmp), "--force"])
+
+def _write_recipe(path, r):
+    """One file per line, so a diff of two releases reads well."""
+    head = {k: v for k, v in r.items() if k not in ("files", "data", "drop")}
+    lines = ["{"] + [f" {json.dumps(k)}: {json.dumps(v)}," for k, v in head.items()]
+    d = {k: v for k, v in r["data"].items() if k != "frames"}
+    lines += [f' "data": {json.dumps(d)[:-1]}, "frames": [']
+    lines += [f"  {json.dumps(x)}," for x in r["data"]["frames"]]
+    if r["data"]["frames"]: lines[-1] = lines[-1][:-1]
+    lines += [" ]},", ' "drop": [']
+    lines += [f"  {json.dumps(x)}," for x in r["drop"]]
+    if r["drop"]: lines[-1] = lines[-1][:-1]
+    lines += [" ],", ' "files": [']
+    lines += [f"  {json.dumps(x)}," for x in r["files"]]
+    if r["files"]: lines[-1] = lines[-1][:-1]
+    lines += [" ]", "}"]
+    text = "\n".join(lines) + "\n"
+    assert json.loads(text) == r
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _commit():
+    try:
+        return subprocess.run(["git", "-C", str(_REPO), "rev-parse", "--short=12", "HEAD"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def _readme(out, r, a):
+    t = (HERE / "RELEASE_README.md").read_text(encoding="utf-8")
+    parts = "\n".join(f"| `{p['name']}` | part {i + 1} of {len(r['data']['parts'])} of the data |"
+                      for i, p in enumerate(r["data"]["parts"]))
+    count = lambda how: sum(1 for f in r["files"] if f["how"] == how)
+    py = "Python 3.14 or later, or Python 3.9 or later with `pip install zstandard`" if r["data"]["compression"] == "zstd" \
+        else "Python 3.9 or later"
+    for k, v in {"TITLE": r["title"], "COMMIT": r["made_by"].split()[-1], "VERSION_TEXT": r["version_text"] or "-",
+                 "FACTORY_LABEL": r["factory"]["label"], "FACTORY_VOLUME": r["factory"]["volume_id"],
+                 "STEM": r["stem"], "PARTS": parts, "OUTPUT": r["output"]["name"],
+                 "OUTPUT_SIZE": f"{r['output']['size']:,}", "OUTPUT_SHA256": r["output"]["sha256"], "PYTHON": py,
+                 "TAKE": str(count("take")), "PATCH": str(count("patch"))}.items():
+        t = t.replace(f"@@{k}@@", v)
+    (out / "README.md").write_text(t, encoding="utf-8", newline="\n")
+
+
+def _self_test(out, a, r):
+    tmp = out.parent / f".{r['stem']}.selftest.iso"
+    print(f"self-test: splicing {a.factory} with the release into {tmp}")
+    try:
+        res = subprocess.run([sys.executable, str(out / "splice_disc.py"), a.factory, "-o", str(tmp), "--force"])
+        if res.returncode != 0 or not tmp.exists() or sha_file(tmp) != r["output"]["sha256"]:
+            raise SystemExit("self-test FAILED: the release does not rebuild the image from this factory disc")
+        print("self-test OK: identical to", a.built)
+    finally:
         if tmp.exists(): tmp.unlink()
-        if r.returncode: raise SystemExit("release self-test FAILED: the splice did not reproduce the built image")
-        print(f"  self-test OK: the release rebuilds {head['output']['name']} (sha256 {built_sha})")
 
 
 if __name__ == "__main__":

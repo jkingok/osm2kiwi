@@ -10,7 +10,8 @@
 #   WORK       output folder; use a new, empty one for a clean rebuild (default: $KIWI_WORK/build_<profile name>)
 #   PYTHON     interpreter with the pinned packages (default: kiwi-tools/.venv/bin/python from `uv sync`)
 #   JOBS       parallel jobs for the sharded steps (default: 3; each needs about 5 GB)
-#   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check
+#   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check;
+#                RELEASE_COMPRESS=xz (default), zstd (downloaders need Python 3.14+ or the zstandard package) or zlib
 # Every stage writes only inside WORK and leaves a marker (WORK/.done_<stage>); a stage that is asked for again
 # is re-run from scratch. Nothing here reads the clock: version strings and stamps come from the profile.
 set -euo pipefail
@@ -297,12 +298,12 @@ stage_assemble() {
   sha "$D/$ISO_NAME"
 }
 
-stage_release() {   # what others need besides their own factory disc: no factory bytes, plus the splice script
+stage_release() {   # what others need besides their own factory disc: our files, a recipe for the rest, the splice script
   local rel="${RELEASE_DIR:-$WORK/release}" ver; ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
   log "release: shareable files and splice_disc.py in $rel (checked by splicing your factory disc again)"
   py "$REPO/pipelines/release/make_release.py" "$D/$ISO_NAME" "$REF" "$rel" --version-text "$VERSION_TEXT" \
      --title "Australia map disc $ver ($COVERAGE_TAG) for Denso KIWI DVD navigation" --factory-label "$(basename "$REF" .iso)" \
-     --report "$WORK/release_report.tsv" $([ "${RELEASE_SELFTEST:-1}" = 1 ] || echo --no-self-test)
+     --report "$WORK/release_report.tsv" --compress "${RELEASE_COMPRESS:-xz}" $([ "${RELEASE_SELFTEST:-1}" = 1 ] || echo --no-self-test)
 }
 
 stage_verify() {

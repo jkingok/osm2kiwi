@@ -10,7 +10,8 @@
 #   WORK    output folder; use a new, empty one for a clean rebuild    (default: $KIWI_WORK/rebuild_<profile name>)
 #   PYTHON  interpreter with the pinned packages                        (default: kiwi-tools/.venv/bin/python from `uv sync`)
 #   JOBS    parallel shard jobs for the map content step (1..3)         (default: 3)
-#   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check
+#   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check;
+#                RELEASE_COMPRESS=xz (default), zstd (downloaders need Python 3.14+ or the zstandard package) or zlib
 #
 # Stages
 #   check     sha256 of every upstream input and the factory ISO; toolchain versions
@@ -177,7 +178,7 @@ stage_release() {
   log "release: shareable files and splice_disc.py in $rel (checked by splicing your factory disc again)"
   py "$REPO/pipelines/release/make_release.py" "$ISO_OUT" "$REF" "$rel" --version-text "$VERSION_TEXT" \
      --title "Western Australia map disc $ver ($COVERAGE_TAG) for Denso KIWI DVD navigation" --factory-label "$(basename "$REF" .iso)" \
-     --report "$WORK/release_report.tsv" $([ "${RELEASE_SELFTEST:-1}" = 1 ] || echo --no-self-test)
+     --report "$WORK/release_report.tsv" --compress "${RELEASE_COMPRESS:-xz}" $([ "${RELEASE_SELFTEST:-1}" = 1 ] || echo --no-self-test)
 }
 
 stage_verify() {
