@@ -10,7 +10,7 @@ The simplified process requires you to have an ISO image of your factory disc, a
 
 The ideas from this repository _may_ be extended to other similar cars or cars in different regions.
 
-Please see a detailed introduction to this on my blog at: 
+Please see a detailed introduction to this on my blog at https://blog.jking.id.au/posts/re-mapping-a-2010-prados-factory-nav-from-openstre/ .
 
 ## Technical details
 
