@@ -17,7 +17,7 @@ is for people and agents changing the code or docs.
 | [src/legacy/](/src/legacy) | Early Mandurah experiments, kept for reference |
 | [pipelines/wa/](/pipelines/wa) | One-command, checksummed Western Australia build ([build_all.sh](/pipelines/wa/build_all.sh)) |
 | [pipelines/au/](/pipelines/au) | National (Australia) build: the step scripts used for Discs 4 and 5 |
-| [pipelines/release/](/pipelines/release) | Per-file factory/ours classification of a built disc |
+| [pipelines/release/](/pipelines/release) | Shareable release of a built disc ([make_release.py](/pipelines/release/make_release.py)) and the user's splice tool ([splice_disc.py](/pipelines/release/splice_disc.py)), which rebuilds the image file by file from their factory disc; per-file factory/ours classification scripts |
 | [scripts/](/scripts) | User-facing shell entry points (build, burn, mock, checks) |
 | [docs/format/](/docs/format) | What we know about the format; [docs/history/](/docs/history) plans and logs as they were written |
 
@@ -29,7 +29,10 @@ is for people and agents changing the code or docs.
   `src/<area>/` on `sys.path` and defaults `KIWI_WORK`. Modules import each other by plain module name
   (`import kiwi_levels`); module names are unique across `src/` and must stay unique. New tool: copy the header of an
   existing one in the same folder and list its third-party imports (including those of local modules it imports) in
-  `dependencies`.
+  `dependencies`. Three files ship in a release and run outside the repo on the downloader's computer, so they stay Python 3.9+
+  standard library only: [splice_disc.py](/pipelines/release/splice_disc.py) (no path bootstrap; imports only the other
+  two), [iso_build.py](/src/disc/iso_build.py) and [iso_profile.py](/src/disc/iso_profile.py) (their bootstrap does
+  nothing when there is no repo around them).
 - **Work folder:** inputs and outputs never live in the repo. Scripts find them through `KIWI_WORK` (default: the
   folder holding the checkout) and are run from there ([docs/guide/work-folder.md](/docs/guide/work-folder.md)).
 - **Never commit** proprietary or factory-derived data: ISOs, KWI/IDX files, extracted parcels, rendered tiles, the KIWI

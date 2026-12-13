@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.13"
+# requires-python = ">=3.9"
 # dependencies = []
 # ///
 """iso_profile.py - dump EVERY structural field of a UDF-bridge (ISO9660+Joliet+UDF 1.02) DVD image.
@@ -13,9 +13,10 @@ LVID, FSD, path tables, directory records (ISO+Joliet), UDF FE/FID, and the sect
 Usage: python3 iso_profile.py <image.iso> [out.json]
 """
 import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every src/<area>/ importable, sets KIWI_WORK
-_REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
-sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
-os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
+_REPO = next((p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").is_file()), None)
+if _REPO:  # this file also ships in a release folder (no repo there): Python 3.9+, standard library only
+    sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
+    os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
 import struct, sys, json, os
 SS = 2048
 

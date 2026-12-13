@@ -3,13 +3,15 @@
 #
 #   pipelines/au/build_all.sh PROFILE [STAGE...]
 #     PROFILE = a disc profile, e.g. pipelines/au/discs/disc6.env (or discs/test_perth.env for a small test area)
-#     STAGE   = fetch check factory conflate routing extract levels index street assemble verify (default: all, in order)
+#     STAGE   = fetch check factory conflate routing extract levels index street assemble release verify (default: all, in order)
 #
 # Environment (all optional):
 #   KIWI_WORK  work folder holding the inputs listed in the profile's INPUTS file (default: the folder above kiwi-tools)
 #   WORK       output folder; use a new, empty one for a clean rebuild (default: $KIWI_WORK/build_<profile name>)
 #   PYTHON     interpreter with the pinned packages (default: kiwi-tools/.venv/bin/python from `uv sync`)
 #   JOBS       parallel jobs for the sharded steps (default: 3; each needs about 5 GB)
+#   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check;
+#                RELEASE_COMPRESS=xz (default), zstd (downloaders need Python 3.14+ or the zstandard package) or zlib
 # Every stage writes only inside WORK and leaves a marker (WORK/.done_<stage>); a stage that is asked for again
 # is re-run from scratch. Nothing here reads the clock: version strings and stamps come from the profile.
 set -euo pipefail
@@ -296,6 +298,14 @@ stage_assemble() {
   sha "$D/$ISO_NAME"
 }
 
+stage_release() {   # what others need besides their own factory disc: our files, a recipe for the rest, the splice script
+  local rel="${RELEASE_DIR:-$WORK/release}" ver; ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
+  log "release: shareable files and splice_disc.py in $rel, zipped beside it (checked by splicing your factory disc again)"
+  py "$REPO/pipelines/release/make_release.py" "$D/$ISO_NAME" "$REF" "$rel" --version-text "$VERSION_TEXT" \
+     --title "Australia map disc $ver ($COVERAGE_TAG) for Denso KIWI DVD navigation" --factory-label "$(basename "$REF" .iso)" \
+     --report "$WORK/release_report.tsv" --compress "${RELEASE_COMPRESS:-xz}" $([ "${RELEASE_SELFTEST:-1}" = 1 ] || echo --no-self-test)
+}
+
 stage_verify() {
   local exp="${EXPECTED_FILE:-${EXPECTED:+$REPO/$EXPECTED}}"     # EXPECTED_FILE (any path) overrides the profile's EXPECTED
   log "verify: outputs against ${exp:-<none>}"
@@ -303,7 +313,7 @@ stage_verify() {
   py "$WS/verify_outputs.py" "$WORK" "$exp"
 }
 
-STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(fetch check factory conflate routing extract levels index street assemble verify)
+STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(fetch check factory conflate routing extract levels index street assemble release verify)
 mkdir -p "$WORK"
 inputs_used                                   # a resumed build uses what an earlier fetch stage chose
 log "kiwi-tools $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')  profile=$(basename "$PROFILE") (disc $DISC, $VERSION_TEXT)  bbox=$BBOX  mrwa=$USE_MRWA  WORK=$WORK"

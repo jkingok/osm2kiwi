@@ -21,9 +21,10 @@ Step by step, from an empty folder: [docs/guide/rebuild-a-map.md](/docs/guide/re
 inputs in the work folder:
 ```sh
 kiwi-tools/pipelines/wa/setup_env.sh                                   # uv sync --locked + version check
-kiwi-tools/pipelines/wa/build_all.sh pipelines/wa/discs/disc2.env      # all stages: check factory osm assemble verify
+kiwi-tools/pipelines/wa/build_all.sh pipelines/wa/discs/disc2.env      # all stages: check factory osm assemble release verify
 ```
-Single stages work too, for example `... disc2.env assemble verify`. Options (environment): `WORK` output folder,
+Single stages work too, for example `... disc2.env assemble verify`. `release` writes what you may share
+([share-a-map.md](/docs/guide/share-a-map.md)). Options (environment): `WORK` output folder,
 `JOBS` (1..3, parallel map-content jobs; 3 needs 16 GB), `KIWI_WORK` work folder, `PYTHON` interpreter.
 
 ## Make the next disc (see also [make-a-new-map.md](/docs/guide/make-a-new-map.md))

@@ -26,6 +26,8 @@ which you supply and which never leaves your computer.
    through to a tested disc.
 3. **[Burn and check a disc](/docs/guide/burning.md)**, and preview a build on your computer first with the
    [nav mock](/docs/guide/preview.md).
+4. **[Share a map](/docs/guide/share-a-map.md)**: a release folder that others combine with their own factory disc
+   image in one step, without the factory content ever being shared.
 
 Where inputs and outputs go: [docs/guide/work-folder.md](/docs/guide/work-folder.md).
 Every disc that has been in a car, with its results: [docs/DISC_LOG.md](/docs/DISC_LOG.md).

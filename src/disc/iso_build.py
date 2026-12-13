@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.13"
+# requires-python = ">=3.9"
 # dependencies = []
 # ///
 """iso_build.py - construct a KIWI nav DVD image FROM SCRATCH, mimicking the factory master.
@@ -20,9 +20,10 @@ Proof of correctness: `build layout.json x.iso` with no --put reproduces the ref
 image byte-for-byte (see ISO_BUILD.md).
 """
 import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every src/<area>/ importable, sets KIWI_WORK
-_REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
-sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
-os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
+_REPO = next((p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").is_file()), None)
+if _REPO:  # this file also ships in a release folder (no repo there): Python 3.9+, standard library only
+    sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
+    os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
 import struct, sys, os, json, argparse, hashlib
 SS = 2048
 MAX_EXT = 0x3FFFF800              # UDF/ECMA-167 max extent length (1 GiB - 1 block)
@@ -61,8 +62,15 @@ def secs(n): return (n + SS - 1) // SS
 
 # ---------------------------------------------------------------- layout extraction
 def cmd_layout(a):
+    out = layout_of(a.ref)
+    json.dump(out, open(a.out, "w"), indent=1)
+    print(f"layout -> {a.out}: data_start {out['volume']['places']['data_start']}, tail_gap {out['volume']['places']['tail_gap']}")
+
+def layout_of(ref_path):
+    """The layout of an image as a dict (what `layout` writes); also used by the release's splice_disc.py."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import iso_profile as ip
+    class a: ref = ref_path
     P = ip.profile(a.ref)
     vds = {v["type"]: v for v in P["iso_vds"]}
     ref = open(a.ref, "rb")
@@ -150,9 +158,8 @@ def cmd_layout(a):
     tail = [s for s, n, w in P["sector_map"] if w == "UDF AVDP" and s != 256]
     vol["places"]["tail_gap"] = P["sectors"] - 16 - last_data   # zero sectors between last file and tail AVDP block
     vol["places"]["tail_avdp_block"] = 16
-    out = {"ref_image": os.path.abspath(a.ref), "volume": vol, "tree": tree}
-    json.dump(out, open(a.out, "w"), indent=1)
-    print(f"layout -> {a.out}: data_start {vol['places']['data_start']}, tail_gap {vol['places']['tail_gap']}")
+    ref.close()
+    return {"ref_image": os.path.abspath(a.ref), "volume": vol, "tree": tree}
 
 def iso_short(name, existing, isdir, *_):
     """8.3 short name like the premaster (TOYOTA_EGA -> TOYOTA~1). Only used for NEW names."""
@@ -213,7 +220,10 @@ def mkdirs(byp, dp):
     par.children.append(n); byp[dp] = n; print(f"  new dir {dp} (ISO {n.iso_name})")
 
 def cmd_build(a):
-    L = json.load(open(a.layout)); V = L["volume"]; PL = V["places"]
+    """a.layout: a layout file or dict. Library callers (splice_disc.py) may also give a.put_obj: a list of
+    (disc path, obj) with obj.size and obj.copy_to(binary file), applied after a.put/a.put_dir in that order,
+    and a.no_manifest to skip OUT.manifest.json."""
+    L = a.layout if isinstance(a.layout, dict) else json.load(open(a.layout)); V = L["volume"]; PL = V["places"]
     root = N(L["tree"])
     byp = {n.path() or "/": n for n in root.walk_dfs()}
     for p in a.drop or []:
@@ -226,17 +236,19 @@ def cmd_build(a):
         if a.prune:
             for c in list(byp[dp].children):
                 if not c.dir and c.name not in local: byp[dp].children.remove(c); print(f"  pruned {dp}/{c.name}")
-    for spec in puts:
-        p, src = spec.split("=", 1)
+    puts = [(spec.split("=", 1)[0], {"path": spec.split("=", 1)[1]}) for spec in puts]
+    puts += [(p, {"obj": o}) for p, o in getattr(a, "put_obj", None) or []]
+    for p, src in puts:
+        size = src["obj"].size if "obj" in src else os.path.getsize(src["path"])
         if p in byp:
-            n = byp[p]; n.src = {"path": src}; n.size = os.path.getsize(src)
+            n = byp[p]; n.src = src; n.size = size
         else:  # new file: append to parent's UDF order (creating new parent dirs at the END of their parent)
             mkdirs(byp, p.rsplit("/", 1)[0] or "/")
             par = byp[p.rsplit("/", 1)[0] or "/"]; nm = p.rsplit("/", 1)[1]
             sib = [c.iso_name for c in par.children]
             tpl = next((c for c in par.children if not c.dir), None) or next(c for c in par.parent.children if not c.dir)  # timestamps from a sibling (or parent's sibling file for a new dir)
             n = N({"name": nm, "dir": False, "iso_name": iso_short(nm, sib, False), "iso_date": tpl.iso_date,
-                   "udf_times": tpl.udf_times, "udf_unique_id": None, "size": os.path.getsize(src), "src": {"path": src}}, par)
+                   "udf_times": tpl.udf_times, "udf_unique_id": None, "size": size, "src": src}, par)
             par.children.append(n); byp[p] = n
     if a.version_text is not None:
         vt = os.path.join(os.path.dirname(os.path.abspath(a.out)), "VERSION.TXT.build")
@@ -434,15 +446,19 @@ def cmd_build(a):
         for lba in sorted(S): w.seek(lba * SS); w.write(S[lba])
         for n in files:
             w.seek(n.lba * SS); left = n.size
+            if "obj" in n.src: n.src["obj"].copy_to(w); continue
             if "ref" in n.src: r = ref; r.seek(n.src["ref"][0] * SS)
             else: r = open(n.src["path"], "rb")
             while left > 0:
                 c = r.read(min(left, 1 << 23)); assert c, n.path(); w.write(c); left -= len(c)
             # tail of last sector is zero (truncate already zero-filled)
+    if ref: ref.close()
+    if getattr(a, "no_manifest", False): print(f"wrote {a.out}"); return total
     man = {"image": os.path.abspath(a.out), "sectors": total, "files": [
         {"path": n.path(), "lba": n.lba, "size": n.size, "src": n.src} for n in files]}
     json.dump(man, open(a.out + ".manifest.json", "w"), indent=1)
     print(f"wrote {a.out} and {a.out}.manifest.json")
+    return total
 
 def cmd_verify(a):
     A, B = open(a.a, "rb"), open(a.b, "rb")
