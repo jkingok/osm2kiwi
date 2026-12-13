@@ -3,19 +3,21 @@
 #
 #   pipelines/wa/build_all.sh PROFILE [STAGE...]
 #     PROFILE = a disc profile, e.g. pipelines/wa/discs/disc1.env (reproduces car Disc 1) or pipelines/wa/discs/disc2.env
-#     STAGE   = check factory osm assemble verify   (default: all, in order)
+#     STAGE   = check factory osm assemble release verify   (default: all, in order)
 #
 # Environment (all optional):
 #   KIWI_WORK  work folder holding the inputs listed in pipelines/wa/inputs.sha256 (default: the folder above kiwi-tools)
 #   WORK    output folder; use a new, empty one for a clean rebuild    (default: $KIWI_WORK/rebuild_<profile name>)
 #   PYTHON  interpreter with the pinned packages                        (default: kiwi-tools/.venv/bin/python from `uv sync`)
 #   JOBS    parallel shard jobs for the map content step (1..3)         (default: 3)
+#   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check
 #
 # Stages
 #   check     sha256 of every upstream input and the factory ISO; toolchain versions
 #   factory   extract the reference-disc files the build reads; export parcel box lists   [factory data]
 #   osm       everything derived from open data only (OSM, G-NAF): routing, map content, /IDX inputs
 #   assemble  ALLDATA, /IDX + INDEXDAT, coverage pictures, the ISO image, audit + pre-burn gate [factory data]
+#   release   what others need besides their own factory disc (no factory bytes) + splice_disc.py, in WORK/release
 #   verify    compare every output with the profile's expected checksums (EXPECTED in the profile)
 # Nothing here reads the clock or uses randomness: every version string and stamp comes from the profile.
 set -euo pipefail
@@ -170,13 +172,21 @@ stage_assemble() {
   sha "$ISO_OUT"
 }
 
+stage_release() {
+  local rel="${RELEASE_DIR:-$WORK/release}" ver; ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
+  log "release: shareable files and splice_disc.py in $rel (checked by splicing your factory disc again)"
+  py "$REPO/pipelines/release/make_release.py" "$ISO_OUT" "$REF" "$rel" --version-text "$VERSION_TEXT" \
+     --title "Western Australia map disc $ver ($COVERAGE_TAG) for Denso KIWI DVD navigation" --factory-label "$(basename "$REF" .iso)" \
+     --report "$WORK/release_report.tsv" $([ "${RELEASE_SELFTEST:-1}" = 1 ] || echo --no-self-test)
+}
+
 stage_verify() {
   log "verify: outputs against ${EXPECTED:-<none>}"
   [ -n "${EXPECTED:-}" ] || { echo "profile has no EXPECTED file yet: record one with pipelines/wa/steps/hash_outputs.py $WORK" >&2; exit 1; }
   py "$S/verify_outputs.py" "$WORK" "$REPO/$EXPECTED"
 }
 
-stages=("$@"); [ ${#stages[@]} -gt 0 ] || stages=(check factory osm assemble verify)
+stages=("$@"); [ ${#stages[@]} -gt 0 ] || stages=(check factory osm assemble release verify)
 log "kiwi-tools $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')  profile=$(basename "$PROFILE") (disc $DISC, $VERSION_TEXT)  PRADO=$PRADO  WORK=$WORK"
 for s in "${stages[@]}"; do "stage_$s"; done
 log "done: $ISO_OUT"
