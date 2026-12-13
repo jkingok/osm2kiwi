@@ -97,3 +97,8 @@ Each keeps the factory file's header, palette, size and trailing bytes exactly (
 picks colours the factory image itself uses (day/night from `_D`/`_N` or brightness), and is
 watermarked with its full path, page, day/night, size and depth so the car shows which file it loaded.
 Deterministic: stdlib + numpy, embedded 5x7 font, no clock.
+The build pipelines draw them without the watermark and with `--credits --version R26_Vnn --date YYYY-MM-DD`: page 2
+(NZC*) is then the data credits and the map's version and build date instead of the inset, below the top fifth that
+the unit covers with its "Detailed map coverage" label (first car-tested on Disc 3). The national generator
+([gen_coverage_au.py](/pipelines/au/tools/gen_coverage_au.py)) also takes `--mrwa` to credit Main Roads WA when its data
+was merged. The version and date come from the build's stamps ([disc_stamps.py](/src/disc/disc_stamps.py)).

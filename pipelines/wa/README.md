@@ -30,7 +30,8 @@ Single stages work too, for example `... disc2.env assemble verify`. `release` w
 ## Make the next disc (see also [make-a-new-map.md](/docs/guide/make-a-new-map.md))
 
 1. Edit [`pipelines/wa/discs/disc2.env`](/pipelines/wa/discs/disc2.env) (or copy it to `discN.env`): `VERSION_TEXT` = `COMMENT=ver.R26_V(N-1);`,
-   `DATA_VERSION` and `INDEXDAT_STAMP` set once to the build date, plus any fix switches. Commit it.
+   `DATA_VERSION` and `INDEXDAT_STAMP` set once to the build date, plus any fix switches. Delete `COVERAGE_CREDITS=0`
+   (it keeps the burned Disc 2's coverage pictures): a new disc gets the credits page, which prints its version and date. Commit it.
 2. `kiwi-tools/pipelines/wa/build_all.sh pipelines/wa/discs/disc2.env check factory osm assemble`
 3. Record the result: `.venv-kiwi/bin/python kiwi-tools/pipelines/wa/steps/hash_outputs.py rebuild_disc2 > kiwi-tools/pipelines/wa/discs/disc2.sha256`,
    set `EXPECTED=pipelines/wa/discs/disc2.sha256` in the profile, commit, and tag it (`git tag discN`).

@@ -3,7 +3,7 @@
 # requires-python = ">=3.13"
 # dependencies = []
 # ///
-"""zsource.py OUTDIR --version R26_Vxx --profile PROFILE.env --inputs INPUTS.sha256 [--mrwa] [--fit BYTES] [--copy]
+"""zsource.py OUTDIR --version R26_Vxx --profile PROFILE.env --inputs INPUTS.sha256 [--mrwa] [--fit BYTES] [--copy] [--command-env "MAP_VERSION=R26_V05 "]
 
 Stage the /ZSOURCE folder of a self-describing disc (docs/design/SELF_DESCRIBING_DISC.md): the car ignores it; it
 tells a reader how this map was made and lets them rebuild it.
@@ -28,6 +28,7 @@ def main():
     ap.add_argument('--profile', required=True); ap.add_argument('--inputs', required=True)
     ap.add_argument('--mrwa', action='store_true'); ap.add_argument('--fit', type=int, default=0)
     ap.add_argument('--copy', action='store_true'); ap.add_argument('--mrwa-used')
+    ap.add_argument('--command-env', default='', help='environment settings the rebuild command needs, e.g. "MAP_VERSION=R26_V05 "')
     a = ap.parse_args()
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     work = os.environ.get('KIWI_WORK') or os.path.dirname(repo)
@@ -83,7 +84,7 @@ def main():
          'KIWITOOL.ZIP holds the kiwi-tools repository at commit `%s` (%s)%s.' % (commit[0], commit[1], ' with local changes' if dirty else ''),
          'Unzip it into a work folder next to the files above and your own factory disc image `464210-2900 Aus 24 NZ 13.iso`,',
          'then follow `kiwi-tools/docs/guide/rebuild-a-map.md`. The disc was built with:', '',
-         '    kiwi-tools/pipelines/au/build_all.sh %s' % prof, '',
+         '    %skiwi-tools/pipelines/au/build_all.sh %s' % (a.command_env, prof), '',
          '## Credits', '',
          '© OpenStreetMap contributors (ODbL 1.0); this map is a database under the ODbL. Incorporates or developed using',
          'G-NAF © Geoscape Australia licensed by the Commonwealth of Australia under the Open G-NAF End User Licence',

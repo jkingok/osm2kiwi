@@ -12,6 +12,7 @@
 #   JOBS    parallel shard jobs for the map content step (1..3)         (default: 3)
 #   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check;
 #                RELEASE_COMPRESS=xz (default), zstd (downloaders need Python 3.14+ or the zstandard package) or zlib
+#   MAP_VERSION=Rnn_Vnn, MAP_DATE=YYYY-MM-DD  build with this version / date instead of the profile's (src/disc/disc_stamps.py)
 #
 # Stages
 #   check     sha256 of every upstream input and the factory ISO; toolchain versions
@@ -20,7 +21,8 @@
 #   assemble  ALLDATA, /IDX + INDEXDAT, coverage pictures, the ISO image, audit + pre-burn gate [factory data]
 #   release   what others need besides their own factory disc (no factory bytes) + splice_disc.py, in WORK/release
 #   verify    compare every output with the profile's expected checksums (EXPECTED in the profile)
-# Nothing here reads the clock or uses randomness: every version string and stamp comes from the profile.
+# Nothing here reads the clock or uses randomness: every version string and stamp comes from the profile (or MAP_VERSION
+# and MAP_DATE), and is written the same everywhere: VERSION.TXT, ALLDATA data version, INDEXDAT stamp, coverage pictures.
 set -euo pipefail
 export LC_ALL=C TZ=UTC PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -32,6 +34,7 @@ source "$PROFILE"
 : "${DISC:?}" "${VERSION_TEXT:?}" "${DATA_VERSION:?}" "${VOLUME_ID:?}" "${INDEXDAT_STAMP:?}" "${COVERAGE_TAG:?}"
 KEEP_DENSO_TAIL="${KEEP_DENSO_TAIL:-1}"; CANONICAL_CONTENT="${CANONICAL_CONTENT:-1}"
 SIZE_LIMIT="${SIZE_LIMIT:-dvd+r}"; ISO_NAME="${ISO_NAME:-WA_disc$DISC.iso}"; USE_MRWA="${USE_MRWA:-0}"
+COVERAGE_CREDITS="${COVERAGE_CREDITS:-1}"   # 1 = coverage page 2 is the credits page with the map version and date
 PRADO="${KIWI_WORK:-${PRADO:-$(cd "$REPO/.." && pwd)}}"; export KIWI_WORK="$PRADO"
 WORK="${WORK:-$PRADO/rebuild_$(basename "$PROFILE" .env)}"
 PYTHON="${PYTHON:-$REPO/.venv/bin/python}"
@@ -55,6 +58,15 @@ ISO_OUT="$I/$ISO_NAME"
 log() { printf '\n=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 py()  { "$PYTHON" "$@"; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+P_VERSION_TEXT=$VERSION_TEXT P_DATA_VERSION=$DATA_VERSION P_INDEXDAT_STAMP=$INDEXDAT_STAMP P_COVERAGE_TAG=$COVERAGE_TAG
+U_MAP_VERSION="${MAP_VERSION:-}" U_MAP_DATE="${MAP_DATE:-}"   # what the user asked for; set_stamps sets MAP_VERSION/MAP_DATE
+set_stamps() {   # VERSION_TEXT, DATA_VERSION, INDEXDAT_STAMP, COVERAGE_TAG, MAP_VERSION, MAP_DATE for this build
+  local s; s=$(py "$REPO/src/disc/disc_stamps.py" --version-text "$P_VERSION_TEXT" --data-version "$P_DATA_VERSION" \
+     --indexdat-stamp "$P_INDEXDAT_STAMP" --coverage-tag "$P_COVERAGE_TAG" --reproducing 1 \
+     --version "$U_MAP_VERSION" --date "$U_MAP_DATE")
+  eval "$s"
+  [ -z "$STAMPS_NOTE" ] || log "stamps differ from the profile's: $STAMPS_NOTE"
+}
 
 stage_check() {
   log "check: inputs (${INPUTS#$REPO/}) and toolchain"
@@ -149,9 +161,11 @@ stage_assemble() {
       --link-ids "$R/link_ids.tsv" --osm-cache "$X/minor/osm_cache.pkl" --pbf "$PBF"
   py "$REPO/src/disc/set_identity.py" indexdat "$X/wa_full/INDEXDAT.KWI" "$X/INDEXDAT.KWI" --stamp "$INDEXDAT_STAMP"
 
-  log "assemble/coverage: WA coverage pictures (day/night, filename watermark)"
+  local credits=(); [ "$COVERAGE_CREDITS" = 1 ] && credits=(--credits --version "$MAP_VERSION" --date "$MAP_DATE")
+  log "assemble/coverage: WA coverage pictures (day/night; page 2: $([ "$COVERAGE_CREDITS" = 1 ] && echo "credits, $MAP_VERSION, $MAP_DATE" || echo "Perth inset"))"
   rm -rf "$WORK/coverage"
-  py "$REPO/src/disc/gen_coverage_wa.py" "$REF" "$O/lv3456.json.gz" "$B/wa_boxes_L1-6.json" "$WORK/coverage" --tag "$COVERAGE_TAG"
+  py "$REPO/src/disc/gen_coverage_wa.py" "$REF" "$O/lv3456.json.gz" "$B/wa_boxes_L1-6.json" "$WORK/coverage" --tag "$COVERAGE_TAG" \
+     ${credits[@]+"${credits[@]}"}
   cov=()
   while IFS= read -r f; do cov+=(--put "/${f#$WORK/coverage/}=$f"); done \
       < <(find "$WORK/coverage/COVERAGE" -name '*.BMP' | LC_ALL=C sort)
@@ -188,6 +202,7 @@ stage_verify() {
 }
 
 stages=("$@"); [ ${#stages[@]} -gt 0 ] || stages=(check factory osm assemble release verify)
+set_stamps
 log "kiwi-tools $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')  profile=$(basename "$PROFILE") (disc $DISC, $VERSION_TEXT)  PRADO=$PRADO  WORK=$WORK"
 for s in "${stages[@]}"; do "stage_$s"; done
 log "done: $ISO_OUT"

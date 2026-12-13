@@ -35,7 +35,9 @@ kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env fetch
 recorded address. Sources replace old releases, though: as of December 2026 the OpenStreetMap extract of 27 November and
 the G-NAF file used for this disc are no longer served, and Main Roads WA layers change all the time. When an original
 cannot be had, `fetch` prints a WARNING, downloads the source's latest version instead and the build continues; the disc
-is then a newer map and step 6 reports differences. To rebuild the published disc exactly, put saved copies of the
+is then a newer map and step 6 reports differences. So that it can't be mistaken for the published disc, such a build gets
+the next version (R26_V04 becomes R26_V05) and the OpenStreetMap extract's own date, on the disc, in the data version and
+on the credits page; `MAP_VERSION=R26_Vnn` and `MAP_DATE=YYYY-MM-DD` before the command choose others. To rebuild the published disc exactly, put saved copies of the
 originals in the work folder first (`MIRROR=<folder URL>` also works for a folder of exact copies).
 
 The inputs, if you collect them yourself:
