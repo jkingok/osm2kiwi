@@ -21,4 +21,6 @@ fix that went into Disc 5d (R26_V04), checked like [pipelines/wa](/pipelines/wa/
 | `verify` | checksums of every output | [verify_outputs.py](/pipelines/wa/steps/verify_outputs.py) | - |
 
 Principle: every cap is applied when content is generated, so no later patch rounds are needed; the pre-burn gate
-must pass with no exceptions. `BBOX` in the profile limits a build to a test area for fast iteration.
+must pass with no exceptions. The gate's per-parcel limits are the profile's `DETAIL_LIMITS` set
+([detail_limits.py](/src/core/detail_limits.py)): `factory` for the published R26_V04, the newest set for new discs.
+The generators' caps stay at 90% of the factory maxima whichever set the gate uses. `BBOX` in the profile limits a build to a test area for fast iteration.

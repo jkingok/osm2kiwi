@@ -6,9 +6,11 @@
 """preburn_check.py - structural gate before burning a candidate disc image.
 
   python3 preburn_check.py CANDIDATE.iso FACTORY.iso [--json out.json] [--skip-audit]
-                           [--disc N] [--disc-log DISC_LOG.md] [--no-disc-log]
+                           [--disc N] [--disc-log DISC_LOG.md] [--no-disc-log] [--limits SPEC]
 
 FACTORY = the official 464210-2900 image (reference for tables, loader and identity).
+--limits = the detail limit set for checks 12-14 (detail_limits.py: a set name such as factory or car-2026-12, optionally
+           with single changes like ,L0.mls=1100); default the DETAIL_LIMITS environment setting, else the newest set.
 Every check prints PASS/FAIL; exit 0 only when all pass. Would have caught the first burn's
 missing ALLDATA tables and its reused R24_V13 identity (ISO_COMPARE.md).
 
@@ -29,12 +31,14 @@ missing ALLDATA tables and its reused R24_V13 identity (ISO_COMPARE.md).
 10 addresses  level-0 MultiLinks of named road classes (display slots 3-8) carry Street Address Information
               (mgmt bit 15), and a sample of their offsets lands on "1=" / "A=" name records; no routable
               MultiLink uses road class 7 (spec 32.2 "private road"). Added after Disc 1 (DISC_LOG.md).
-12 detail     every parcel <= the largest parcel of its level on the factory 2900 disc (whole of Australia;
+12 detail     every parcel <= the --limits parcel size of its level; factory set = the largest parcel of each level on
+              the factory 2900 disc (whole of Australia;
               all are under 128 KiB, largest 130,880 B at level 2). Disc 1 had a 140,416 B level-2 parcel east of
               Mandurah and crashed the head unit when zoomed out (DISC_LOG.md). Frames over the factory per-level
               maximum are listed (detail), and any frame over 131,070 B (u2 word size field) fails.
-13 objects    per-parcel road object counts within the factory maximum of the level (MultiLinks, nodes, shape points;
-              factory maxima sampled over WA, Sydney and Melbourne). Added after the Disc 2 panning crash.
+13 objects    per-parcel road object counts within the --limits maximum of the level (MultiLinks, nodes, shape points;
+              factory maxima sampled over WA, Sydney and Melbourne). Added after the Disc 2 panning crash. Parcels over
+              a limit are listed with their place (lon/lat box).
 11 disc log   DISC_LOG.md: candidate is the next disc N (or --disc N); VERSION.TXT ends _Vnn and the data
               version ends /nn with nn = N-1 (Disc 2 = V01); VERSION.TXT, data version and image sha256 differ from every
               disc already burned (the owner: every disc that reaches the car gets a new version)
@@ -47,6 +51,7 @@ import sys, os, re, json, struct, subprocess, tempfile, hashlib
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from iso_read import ISO
 from kiwi_levels import Alldata, U2, U4, dsa
+import detail_limits
 SS = 2048; CAP = 2295104
 # Identities seen on real or circulating discs (2014 2410, 2017 2900, V25 forgery).
 KNOWN_VERSION_TXT = {b"COMMENT=ver.R21_V10;", b"COMMENT=ver.R24_V13;", b"COMMENT=ver.R25_V14;"}
@@ -113,7 +118,9 @@ def sha256_file(path):
     return h.hexdigest()
 
 def main():
+    global LIM
     cand_p, fact_p = sys.argv[1], sys.argv[2]
+    LIM = detail_limits.load(sys.argv[sys.argv.index("--limits") + 1] if "--limits" in sys.argv else None)
     C, F = ISO(cand_p), ISO(fact_p); CF, FF = files_of(C), files_of(F)
     # 1 image ------------------------------------------------------------------------------
     n = os.path.getsize(cand_p) // SS
@@ -235,11 +242,10 @@ def main():
           f"{good_ref} ok, {bad_ref} bad of sampled")
     check("no routable road class 7 (private road)", cls7 == 0, f"{cls7:,} navigable MultiLinks with class 7")
     # 12 detail limits (parcel buffer) ---------------------------------------------------
-    # Per-level maxima measured on the factory 2900 ALLDATA, all 265k parcels (Australia + NZ):
-    # level: (parcel, road frame, background frame, name frame) in bytes. Every factory parcel < 128 KiB.
-    FMAX = {0: (122976, 111678, 20020, 15774), 1: (130176, 122198, 42442, 4858), 2: (130880, 129134, 104564, 3354),
-            3: (130720, 119036, 92708, 2296), 4: (119264, 78600, 102452, 1746), 5: (39072, 38862, 38862, 154),
-            6: (7968, 7584, 7584, 238)}
+    # level: (parcel, road frame, background frame, name frame) in bytes, from the limit set (detail_limits.py; the
+    # factory set = per-level maxima of the factory 2900 ALLDATA, all 265k parcels, every one < 128 KiB).
+    FMAX = LIM.fmax
+    check("detail limits", True, LIM.describe())
     over = []; frame_over = {}; frame_bad = []; seen = set(); worst = {}
     for p in A.parcels():
         if p["off"] in seen: continue
@@ -253,23 +259,23 @@ def main():
             if fs > fm_[k + 1]: frame_over[(L, nm)] = frame_over.get((L, nm), 0) + 1
             if fs > 131070: frame_bad.append((L, nm, fs))
     over.sort(reverse=True)
-    check("parcel sizes within factory per-level maximum (all < 128 KiB)", not over,
+    check("parcel sizes within per-level maximum (all < 128 KiB)", not over,
           ("%d over: " % len(over) + ", ".join("L%d %d B" % (L, sz) for sz, L, _ in over[:6])) if over
           else "largest per level " + " ".join("L%d %d" % (k, worst[k]) for k in sorted(worst)))
     check("frames within KIWI size field", not frame_bad, "; ".join(map(str, frame_bad[:5])) or
-          ("frames above factory per-level max (detail, not a failure): " +
-           ", ".join("L%d %s %d" % (L, nm, n) for (L, nm), n in sorted(frame_over.items())) if frame_over else "all within factory"))
+          ("frames above per-level max (detail, not a failure): " +
+           ", ".join("L%d %s %d" % (L, nm, n) for (L, nm), n in sorted(frame_over.items())) if frame_over else "all within limits"))
     # 14 background frames within factory per-level max (Disc 3 crashed zooming out from Ellenbrook:
     # L1 park frame 77,700 B / 1,317 polygons vs factory max 42,442 B; city L0 building frames up to 3.4x)
     bg_over = sorted(((n_, L) for (L, nm), n_ in frame_over.items() if nm == "background"), key=lambda t: t[1])
-    check("background frames within factory per-level maximum", not bg_over,
-          ", ".join("L%d: %d frames" % (L, n_) for n_, L in bg_over) or "all within factory")
+    check("background frames within per-level maximum", not bg_over,
+          ", ".join("L%d: %d frames" % (L, n_) for n_, L in bg_over) or "all within limits")
     # name frames L0-L4 (national build reached 37,696 B at L0 vs factory 15,774); L5/L6 tiny frames are detail only
     nm_over = sorted(((n_, L) for (L, nm), n_ in frame_over.items() if nm == "name" and L <= 4), key=lambda t: t[1])
-    check("name frames L0-L4 within factory per-level maximum", not nm_over,
-          ", ".join("L%d: %d frames" % (L, n_) for n_, L in nm_over) or "all within factory")
+    check("name frames L0-L4 within per-level maximum", not nm_over,
+          ", ".join("L%d: %d frames" % (L, n_) for n_, L in nm_over) or "all within limits")
     # 13 object counts per parcel ---------------------------------------------------------
-    OMAX = {0: (919, 3430, 6070), 1: (1593, 4807, 5392), 2: (1548, 5336, 5935), 3: (1729, 4229, 6573), 4: (1190, 2783, 3895)}
+    OMAX = LIM.omax
     oover = []; seen = set(); worst = {}
     for p in A.parcels(set(OMAX)):
         if p["off"] in seen: continue
@@ -291,9 +297,11 @@ def main():
         L = p["level"]; w = worst.setdefault(L, [0, 0, 0])
         for k, v in enumerate((mls, nodes, pts)): w[k] = max(w[k], v)
         for k, (v, nm) in enumerate(zip((mls, nodes, pts), ("MultiLinks", "nodes", "shape points"))):
-            if v > OMAX[L][k]: oover.append((L, nm, v))
-    check("road objects per parcel within factory maximum", not oover,
-          ("%d over: " % len(oover) + ", ".join("L%d %s %d" % o for o in sorted(oover, key=lambda o: -o[2])[:6])) if oover
+            if v > OMAX[L][k]: oover.append((L, nm, v, OMAX[L][k], A.slot_box(p)))
+    where = lambda b: "%.3f-%.3f E %.3f-%.3f S" % (b[0], b[2], -b[3], -b[1])
+    check("road objects per parcel within maximum", not oover,
+          ("%d over: " % len(oover) + ", ".join("L%d %s %d (limit %d) at %s" % (L, nm, v, lim, where(b)) for L, nm, v, lim, b
+                                                in sorted(oover, key=lambda o: -o[2])[:6])) if oover
           else "largest " + " ".join("L%d %d/%d/%d" % (k, *worst[k]) for k in sorted(worst)))
     # 9 audit ------------------------------------------------------------------------------
     if "--skip-audit" in sys.argv: check("content audit", True, "skipped")
