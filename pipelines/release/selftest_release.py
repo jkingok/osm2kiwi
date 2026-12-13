@@ -17,14 +17,18 @@ kept, one dropped, one added), a new ZSOURCE/ folder, a new VERSION.TXT and volu
      file) gives warnings, still an image, ALLDATA found again, the firmware used as it is and the extra file left out;
   3. a factory disc without a file the release needs stops with a clear message and leaves no image behind;
   4. a missing or damaged data part is reported;
-  5. zlib and (where available) zstd releases rebuild the image too.
+  5. zlib and (where available) zstd releases rebuild the image too;
+  6. an earlier edition, like the 2014 disc (464210-2410) against the 2017 one (464210-2900): fewer parcels, the
+     Denso support records in ALLDATA spaced differently and record 21's cell mask differing where the 2017 disc
+     has 0xff filler, gives an image whose every file is identical to the built image (pieces found through the
+     disc's own record table); the same recipe without record anchors stops.
 Runs in under a minute; exit 0 = all passed.
 """
 import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every src/<area>/ importable, sets KIWI_WORK
 _REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
 os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
-import argparse, contextlib, copy, hashlib, io, json, random, shutil, subprocess, tempfile, types
+import argparse, contextlib, copy, hashlib, io, json, random, shutil, struct, subprocess, tempfile, types
 import iso_build
 
 SS = 2048
@@ -108,18 +112,42 @@ def bmp(pixels):
     return b"BM" + bytes(52) + bytes(range(256)) * 4 + pixels       # 1078-byte header and palette, then pixels
 
 
+def kiwi_alldata(r, edition):
+    """A fake ALLDATA.KWI: Data Volume and Management Header Table (KIWI spec 5.2: 18-byte records from byte 2048),
+    the parcel management frame, parcels, then the Denso support records 4, 6, 7, 21 and 27, each followed by zero
+    padding. Edition 3 is like the 2014 disc against the 2017 one: fewer parcels, the support records spaced
+    differently, and record 21's cell mask holding a fill pattern where the 2017 disc has 0xff."""
+    head, frame = bytearray(r.randbytes(4096)), r.randbytes(20000)
+    parcels = r.randbytes(300 * SS)[:(280 if edition == 3 else 300) * SS]
+    if edition == 2: parcels += random.Random(8).randbytes(3 * SS)      # the tail starts 3 blocks later
+    def row(old):
+        return ((b"\x55\x55\xff\xff" * 16) if old else b"\xff" * 64) + b"\xff" * 64 * 32 + b"\xff\xff\x55\x55" * 16
+    recs = {4: r.randbytes(11296), 6: r.randbytes(3000), 7: r.randbytes(600 * SS + 448),
+            21: r.randbytes(1240) + b"".join(row(edition == 3) for _ in range(20)) + bytes(20), 27: r.randbytes(4704)}
+    lo = 1312 if edition == 3 else 672
+    gaps = {4: 1888, 6: 64, 7: 640, 21: 992} if edition == 3 else {4: 96, 6: 2016, 7: 640, 21: 2976}
+    t = len(head) + len(frame) + len(parcels); pos = t + (-t % SS) + lo
+    body = bytearray(head + frame + parcels + bytes(pos - t)); at = {}
+    for n, b in recs.items():
+        at[n] = len(body); body += b + bytes(gaps.get(n, 0)); body += bytes(-len(body) % 32)
+    table = bytearray(b"\xff" * 18 * 40)
+    def put(n, off, size, name=b""):
+        table[18 * (n - 1):18 * n] = struct.pack(">IH", ((off // SS) << 8) | (off % SS) // 32, size) + name.ljust(12, b"\0")
+    put(1, 4096, 10); put(2, 0, 5, b"REGION.KWI")
+    for n, off in at.items(): put(n, off, -(-len(recs[n]) // SS))
+    body[2048:2048 + len(table)] = table
+    return bytes(body), at
+
+
 def factory_files(f, edition=1):
     """The fake factory disc: firmware, ALLDATA (head, frame, parcels, support tail), indexes, coverage, ..."""
     r = random.Random(7)                       # same bytes for every edition, except where an edition differs
-    head, frame = r.randbytes(4096), r.randbytes(20000)
-    parcels, tail = r.randbytes(300 * SS), r.randbytes(150 * SS + 700)
+    alldata, at = kiwi_alldata(r, edition)
     loading = r.randbytes(40000)
     indexdat = b"DCTR2.30_AU\0" + bytes.fromhex("2017033115280000") + r.randbytes(30000)
     sym, region, au, wa, argsr, old = (r.randbytes(n) for n in (9000, 60000, 20000, 20000, 5000, 5000))
     if edition == 2:
         loading = loading[:1000] + b"EDITION2" + loading[1008:]
-        parcels = parcels + random.Random(8).randbytes(3 * SS)       # the tail starts 3 blocks later on this edition
-    alldata = head + frame + parcels + tail
     tree = node("", [
         node("LOADING.KWI", path=f("LOADING.KWI", loading)),
         node("TOYOTA_EGA", [node("SYM.DAT", path=f("SYM.DAT", sym))], iso_name="TOYOTA~1"),
@@ -132,7 +160,7 @@ def factory_files(f, edition=1):
                      node("OLD001.IDX", path=f("OLD001.IDX", old))]),
         node("VERSION.TXT", path=f("VERSION.TXT", b"COMMENT=ver.2900;")),
     ] + ([node("EXTRA.KWI", path=f("EXTRA.KWI", random.Random(9).randbytes(3000)))] if edition == 2 else []))
-    return tree, dict(head=head, frame=frame, parcels=parcels, tail=tail)
+    return tree, dict(alldata=alldata, at=at)
 
 
 def make_discs(w):
@@ -141,6 +169,8 @@ def make_discs(w):
     build({"ref_image": "", "volume": fake_volume("464210-2900"), "tree": tree}, os.path.join(w, "factory.iso"))
     f2 = Files(os.path.join(w, "src2")); tree2, _ = factory_files(f2, edition=2)
     build({"ref_image": "", "volume": fake_volume("464210-3100"), "tree": tree2}, os.path.join(w, "factory_other.iso"))
+    f3 = Files(os.path.join(w, "src2014")); tree3, _ = factory_files(f3, edition=3)
+    build({"ref_image": "", "volume": fake_volume("464210-2410"), "tree": tree3}, os.path.join(w, "factory_2014.iso"))
 
     # the built disc, made like the assemble stage: from the factory layout, with puts
     L = iso_build.layout_of(os.path.join(w, "factory.iso"))
@@ -149,12 +179,16 @@ def make_discs(w):
     for k, fld in (("udf_pvd", "volume_id"), ("lvd", "lv_id"), ("iuvd", "lv_id"), ("fsd", "lv_id"), ("fsd", "fs_id")):
         L["volume"][k][fld] = "464210-9926"
     o = Files(os.path.join(w, "ours"))
-    head = bytearray(p["head"]); head[100:108] = b"OURHEAD!"; head[3000:3004] = b"\0\0\x10\x00"
-    new_parcels = rnd(200 * SS) + bytes(40 * SS) + rnd(77 * SS + 300)
-    alldata = bytes(head) + p["frame"] + new_parcels
-    tail_at = len(p["head"]) + len(p["frame"]) + len(p["parcels"])     # the support tail moves by whole blocks
-    alldata += bytes((tail_at - len(alldata)) % SS)
-    alldata += p["tail"]
+    # ALLDATA as kiwi_compact.py writes it: the factory head with our record addresses, our parcels, then the
+    # support tail (record 4 to the end) moved as one block by whole 2048-byte blocks
+    fa, at = p["alldata"], p["at"]
+    shift = -40 * SS
+    head = bytearray(fa[:24096]); head[100:108] = b"OURHEAD!"; head[3000:3004] = b"\0\0\x10\x00"
+    for n, off in at.items():
+        struct.pack_into(">I", head, 2048 + 18 * (n - 1), (((off + shift) // SS) << 8) | ((off + shift) % SS) // 32)
+    alldata = bytes(head) + rnd(150 * SS) + bytes(40 * SS) + rnd(50 * SS + 300)
+    alldata += bytes(at[4] + shift - len(alldata))
+    alldata += fa[at[4]:]
     idx = Files(os.path.join(w, "idx"))
     idx("ARGSR001.IDX", _factory_bytes(w, "ARGSR001.IDX"))
     idx("NEW001.IDX", rnd(7000))
@@ -245,6 +279,19 @@ def main():
           "2 warnings name LOADING.KWI, the moved ALLDATA pieces and the extra file")
     check(disc_file(out, "/ALLDATA.KWI") == alldata, "2 ALLDATA.KWI on the new image is exactly ours")
     check(disc_file(out, "/LOADING.KWI") == disc_file(other, "/LOADING.KWI"), "2 LOADING.KWI is the other edition's")
+
+    # 6. an earlier edition (like the 2014 disc against the 2017 one)
+    e14 = os.path.join(w, "factory_2014.iso"); out = os.path.join(w, "e2014.iso")
+    code, log = run([sys.executable, os.path.join(rel, "splice_disc.py"), e14, "-o", out])
+    print("   | " + log.strip().replace("\n", "\n   | "))
+    check(code == 0 and "every file is identical" in log and os.path.exists(out),
+          "6 2014-style edition (records spaced differently, record 21 differs in filler): every file identical")
+    check(disc_file(out, "/ALLDATA.KWI") == alldata, "6 ALLDATA.KWI on the new image is exactly ours")
+    ad["pieces"] = [p[:5] if p[0] == "copy" else p for p in ad["pieces"]]          # a recipe without record anchors
+    old_rel = os.path.join(w, "rel_noanchor"); shutil.copytree(rel, old_rel)
+    with open(os.path.join(old_rel, "built.recipe.json"), "w") as f: json.dump(r, f)
+    code, log = run([sys.executable, os.path.join(old_rel, "splice_disc.py"), e14, "-o", os.path.join(w, "na.iso")])
+    check(code == 1 and "too short" in log, "6 without record anchors the same disc stops (the bug this fixes)")
 
     # 3. a factory disc without a needed file
     f3 = Files(os.path.join(w, "src3")); tree3, _ = factory_files(f3)

@@ -37,7 +37,11 @@ Each file of the built image is put in one of four lists by comparing it with th
 Factory files that are not on the built image are listed as dropped. Patch pieces are found by whole 2048-byte blocks
 anywhere in the factory file (so the ALLDATA support tail is found after it moves) and, inside a block that is at least
 half the same as its factory counterpart, by runs of 32 or more equal bytes that are not all one byte value (patched
-headers and tables). The rest of a patched file is shipped. A file that is not in the list is shipped whole even where
+headers and tables). The rest of a patched file is shipped. In `ALLDATA.KWI` the Management Header Table (record addresses) is always
+shipped, copy pieces are cut at every record start and each carries its record number and its offset in that record,
+and one-repeated-byte filler is shipped at the end of each record and inside records under 1 MiB (record 21's cell
+mask), so an earlier factory edition whose Denso support records sit at other places, like the 2014 disc against the
+2017 one, still gives every piece. A file that is not in the list is shipped whole even where
 parts of it match the factory file, such as the header and colour table of a coverage picture. When a build starts
 keeping factory content in another file, add that file (or a glob pattern) to the list with the reason;
 `make_release.py --encumbered FILE` uses another list.
@@ -79,7 +83,10 @@ frame's uncompressed sha256, so use the folder from one build as a whole.
 3. Burns and checks it ([burning.md](/docs/guide/burning.md)).
 
 A factory disc of another edition gets warnings, not a refusal: a taken file that differs is used as it is, a patch
-piece that is not where expected is looked for at the same place within a block elsewhere in the factory file and used
-where it is found, factory files that the release does not list are left off, and the image is written with a warning
-that it is not identical to the built one. The tool stops without an image only when it cannot make one: a file the
+piece that is not where expected is looked for first at its offset in the same Management Header record of the user's
+`ALLDATA.KWI`, then at the same place within a block elsewhere in the factory file, and used where it is found (a piece
+found nowhere is taken from the same place in its record, or the same offset), factory files that the release does not
+list are left off, and the image is written. Every file written is then compared with the built image's sha256: when
+all match, the tool ends with `OK:` (only the file places differ, which follow the user's factory disc); otherwise it
+names the files that differ and warns that the image is not identical. The tool stops without an image only when it cannot make one: a file the
 recipe takes or patches is missing, a data part is missing or damaged, or there is not enough disk space.
