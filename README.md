@@ -1,4 +1,18 @@
-# kiwi-tools
+# kiwi-tools (or How to get OpenStreetMap into your DVD in-car Navigation System)
+
+## tl;dr
+
+Releases of this repository currently contain a script that makes up-to-date Australian map DVDs for 2012 and older Toyota and Lexus cars. 
+
+This is an advanced and risky process, and a ready-to-use DVD is intentionally not available, but if you want to "buy me a coffee" (below) maybe I'll be able to help you with your car or post you a DVD.
+
+The simplified process requires you to have an ISO image of your factory disc, and combine it with the Release by running the included Python script (Windows/Mac/Linux) and then burning it to DVD-R blank media.
+
+The ideas from this repository _may_ be extended to other similar cars or cars in different regions.
+
+Please see a detailed introduction to this on my blog at: 
+
+## Technical details
 
 Build your own map disc for a car's DVD navigation unit from open data. The disc uses the KIWI format
 ([KIWI-W Consortium](https://kiwi-w.org/), *Input for ISO Physical Storage Format*, V1.22, available from
