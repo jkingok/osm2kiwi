@@ -30,8 +30,8 @@ Each file of the built image is put in one of four lists by comparing it with th
 | List | Which files | What the release holds |
 |---|---|---|
 | take | identical to the factory file (`LOADING.KWI`, firmware, voice, symbols, kept indexes) | its size and sha256 |
-| patch | a changed factory file that still holds factory content, as listed in [encumbered.txt](/pipelines/release/encumbered.txt) (`ALLDATA.KWI`, `INDEXDAT.KWI`, the NZ zone indexes) | pieces to copy from the factory file (offset, length, sha256) and our pieces |
-| replace | any other changed factory file (`COVERAGE/` pictures, `REGION.KWI`, `VERSION.TXT`, rebuilt indexes) | the whole file |
+| patch | a changed factory file that still holds factory content, as listed in [encumbered.txt](/pipelines/release/encumbered.txt) (`ALLDATA.KWI`, the NZ zone indexes) | pieces to copy from the factory file (offset, length, sha256) and our pieces |
+| replace | any other changed factory file (`COVERAGE/` pictures, `REGION.KWI`, `INDEXDAT.KWI`, `VERSION.TXT`, rebuilt indexes) | the whole file |
 | new | not on the factory disc (`ZSOURCE/`, new indexes) | the whole file |
 
 Factory files that are not on the built image are listed as dropped. Patch pieces are found by whole 2048-byte blocks

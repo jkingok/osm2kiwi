@@ -12,7 +12,7 @@
 The recipe works file by file. Each file of BUILT.iso is one of:
   take     the same file on the factory disc, unchanged (LOADING.KWI, firmware, voice, symbols): nothing shipped;
   patch    a changed factory file that still holds factory content, as listed in --encumbered (default
-           [encumbered.txt](/pipelines/release/encumbered.txt): ALLDATA.KWI, INDEXDAT.KWI): pieces copied from that
+           [encumbered.txt](/pipelines/release/encumbered.txt): ALLDATA.KWI, the NZ zone indexes): pieces copied from that
            factory file, each with its offset, length and sha256, and pieces of our own bytes. A piece is found by
            whole 2048-byte blocks (a block moved by whole blocks, like the ALLDATA support tail, is found where it
            went) and, in a block that is at least half the same as its factory counterpart, by runs of 32 or more

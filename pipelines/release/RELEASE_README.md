@@ -49,7 +49,7 @@ the file into the window). It reads the file system of your factory image and ma
 (`-o` chooses another name):
 
 - @@TAKE@@ files (the unit's software, voice and symbols) are taken from your factory disc as they are;
-- @@PATCH@@ files (the map file, ALLDATA.KWI, and the index header) are put together from pieces of your factory
+- @@PATCH@@ files (the map file, ALLDATA.KWI) are put together from pieces of your factory
   file and the downloaded data; each piece is checked against the factory disc this release was made from;
 - every other file (map coverage pictures, route data, search indexes, the source list) comes from the download.
 

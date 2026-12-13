@@ -3,6 +3,5 @@
 # and every unchanged factory file is taken from the downloader's disc. One disc path or glob pattern per line;
 # text after "#" is the reason.
 /ALLDATA.KWI          # factory head and management frame (patched), Denso support records (tail) around our parcels
-/INDEXDAT.KWI         # factory index manifest; only the build stamp is ours
 /IDX/?????008.IDX     # NZ zone indexes: factory header, detail and definition frames with the data emptied
 /IDX/?????009.IDX     # (the same; left off the disc from Disc 6)

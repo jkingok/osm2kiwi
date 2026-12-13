@@ -208,7 +208,7 @@ def main():
     r = json.load(open(os.path.join(rel, "built.recipe.json")))
     how = {e["path"]: e["how"] for e in r["files"]}
     want = {"/LOADING.KWI": "take", "/TOYOTA_EGA/SYM.DAT": "take", "/IDX/ARGSR001.IDX": "take",
-            "/ALLDATA.KWI": "patch", "/INDEXDAT.KWI": "patch", "/REGION.KWI": "replace", "/COVERAGE/AU.BMP": "replace",
+            "/ALLDATA.KWI": "patch", "/INDEXDAT.KWI": "replace", "/REGION.KWI": "replace", "/COVERAGE/AU.BMP": "replace",
             "/VERSION.TXT": "replace", "/IDX/NEW001.IDX": "new", "/ZSOURCE/SOURCES.TXT": "new", "/ZSOURCE/BUILD.SH": "new"}
     check(all(how.get(k) == v for k, v in want.items()) and r["drop"] == ["/IDX/OLD001.IDX"],
           f"1 file lists: {sorted(how.items())}, drop {r['drop']}")
