@@ -37,3 +37,9 @@ Every disc that has been in a car, with its results: [docs/DISC_LOG.md](/docs/DI
 - Data credits: © OpenStreetMap contributors (ODbL); G-NAF © Geoscape Australia (CC BY 4.0); ABS data © Commonwealth
   of Australia (CC BY 4.0). A disc built from these sources is a database under the ODbL: share it only together with
   these credits, and never share an image that still contains your factory disc's files.
+
+## Tip jar
+The tools and the maps are free and stay free. If a disc has been useful to you, a tip helps cover blank discs and
+AI time.
+
+[![Support on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/N8X52CCLML)
