@@ -12,8 +12,12 @@
 #   JOBS       parallel jobs for the sharded steps (default: 3; each needs about 5 GB)
 #   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check;
 #                RELEASE_COMPRESS=xz (default), zstd (downloaders need Python 3.14+ or the zstandard package) or zlib
+#   MAP_VERSION=Rnn_Vnn, MAP_DATE=YYYY-MM-DD  build with this version / date instead of the profile's (src/disc/disc_stamps.py)
 # Every stage writes only inside WORK and leaves a marker (WORK/.done_<stage>); a stage that is asked for again
-# is re-run from scratch. Nothing here reads the clock: version strings and stamps come from the profile.
+# is re-run from scratch. Nothing here reads the clock: version strings and stamps come from the profile, and are written
+# the same everywhere (VERSION.TXT, ALLDATA data version, INDEXDAT stamp, coverage pictures and credits page). When the
+# fetch stage had to use newer inputs than the recorded originals, the disc is a different map and gets its own identity:
+# the next version (R26_V04 -> R26_V05) and the OpenStreetMap extract's own date (src/disc/disc_stamps.py).
 set -euo pipefail
 export LC_ALL=C TZ=UTC PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -30,6 +34,7 @@ JOBS="${JOBS:-3}"
 BBOX="${BBOX:-112.0,-44.5,154.0,-9.0}"          # all of Australia as on the factory disc
 USE_MRWA="${USE_MRWA:-0}"
 SIZE_LIMIT="${SIZE_LIMIT:-dvd-r}"; ISO_NAME="${ISO_NAME:-AU_disc$DISC.iso}"
+COVERAGE_CREDITS="${COVERAGE_CREDITS:-1}"   # 1 = coverage page 2 is the credits page with the map version and date
 INPUTS="$REPO/${INPUTS:-pipelines/au/inputs.sha256}"
 inputs_used() {   # after the fetch stage: the files it chose (originals, or the latest versions it fell back to)
   [ -f "$WORK/fetched.env" ] || return 0
@@ -58,17 +63,26 @@ log() { printf '\n=== [%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 py()  { "$PYTHON" "$@"; }
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 fresh() { rm -rf "$1"; mkdir -p "$1"; }
+P_VERSION_TEXT=$VERSION_TEXT P_DATA_VERSION=$DATA_VERSION P_INDEXDAT_STAMP=$INDEXDAT_STAMP P_COVERAGE_TAG=$COVERAGE_TAG
+U_MAP_VERSION="${MAP_VERSION:-}" U_MAP_DATE="${MAP_DATE:-}"   # what the user asked for; set_stamps sets MAP_VERSION/MAP_DATE
+set_stamps() {   # VERSION_TEXT, DATA_VERSION, INDEXDAT_STAMP, COVERAGE_TAG, MAP_VERSION, MAP_DATE for this build
+  local s; s=$(py "$REPO/src/disc/disc_stamps.py" --version-text "$P_VERSION_TEXT" --data-version "$P_DATA_VERSION" \
+     --indexdat-stamp "$P_INDEXDAT_STAMP" --coverage-tag "$P_COVERAGE_TAG" --reproducing "${FETCH_ORIGINAL:-1}" \
+     --pbf "$PBF_IN" --version "$U_MAP_VERSION" --date "$U_MAP_DATE")
+  eval "$s"
+  [ -z "$STAMPS_NOTE" ] || log "stamps differ from the profile's: $STAMPS_NOTE"
+}
 
 stage_fetch() {
   log "fetch: public inputs (everything except your factory disc image), checked against ${INPUTS#$REPO/}"
   py "$S/fetch_inputs.py" "$KIWI_WORK" --inputs "$INPUTS" --out "$WORK" $([ "$USE_MRWA" = 1 ] && echo --mrwa) \
      --mrwa-sha "$REPO/${MRWA_SHA:-pipelines/wa/mrwa.sha256}" ${MIRROR:+--mirror "$MIRROR"}
-  inputs_used
+  inputs_used; set_stamps
 }
 
 stage_check() {
   log "check: inputs (${INPUTS#$REPO/}) and toolchain"
-  [ "${FETCH_ORIGINAL:-1}" = 1 ] || echo "WARNING: some inputs are newer than the recorded originals (see the fetch stage); this disc will differ from the published one"
+  [ "${FETCH_ORIGINAL:-1}" = 1 ] || echo "WARNING: some inputs are newer than the recorded originals (see the fetch stage); this disc will differ from the published one, so it is built as $MAP_VERSION, dated $MAP_DATE"
   (cd "$KIWI_WORK" && sha -c "$INPUTS")
   if [ "$USE_MRWA" = 1 ]; then
     (cd "$MRWA_DIR" && sha -c "${MRWA_SHA_FILE:-$REPO/${MRWA_SHA:-pipelines/wa/mrwa.sha256}}")
@@ -277,13 +291,19 @@ stage_assemble() {
      --keep-min-off "$(wc -c < "$A" | tr -d ' ')"                             # keep the parcels region_refs rewrote
   rm -f "$D/ALLDATA_work.KWI" "$A"
   py "$REPO/src/disc/set_identity.py" indexdat "$I/set/INDEXDAT.KWI" "$D/INDEXDAT.KWI" --stamp "$INDEXDAT_STAMP"
-  log "assemble: coverage pictures, image, audit, pre-burn gate"
-  py "$REPO/pipelines/au/tools/gen_coverage_au.py" "$REF" "$L/final_lv3456.json.gz" "$B/au_boxes_L1-6.json" "$D/coverage" --tag "$COVERAGE_TAG"
+  log "assemble: coverage pictures (page 2: $([ "$COVERAGE_CREDITS" = 1 ] && echo "credits, $MAP_VERSION, $MAP_DATE" || echo "inset")), image, audit, pre-burn gate"
+  local credits=(); [ "$COVERAGE_CREDITS" = 1 ] && credits=(--credits --version "$MAP_VERSION" --date "$MAP_DATE")
+  [ "$COVERAGE_CREDITS" = 1 ] && [ "$USE_MRWA" = 1 ] && credits+=(--mrwa)
+  rm -rf "$D/coverage"
+  py "$REPO/pipelines/au/tools/gen_coverage_au.py" "$REF" "$L/final_lv3456.json.gz" "$B/au_boxes_L1-6.json" "$D/coverage" --tag "$COVERAGE_TAG" \
+     ${credits[@]+"${credits[@]}"}
   local cov=()
   while IFS= read -r f; do cov+=(--put "/${f#$D/coverage/}=$f"); done < <(find "$D/coverage/COVERAGE" -name '*.BMP' | LC_ALL=C sort)
   log "assemble: /ZSOURCE (sources by URL and sha256, the scripts at this commit, the rebuild command)"
   local ver zs=(); ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
+  local cenv="${U_MAP_VERSION:+MAP_VERSION=$U_MAP_VERSION }${U_MAP_DATE:+MAP_DATE=$U_MAP_DATE }"
   py "$S/zsource.py" "$D/zsource" --version "$ver" --profile "$PROFILE" --inputs "$INPUTS" ${MRWA_SHA_FILE:+--mrwa-used "$MRWA_SHA_FILE"} \
+     ${cenv:+--command-env "$cenv"} \
      $([ "$USE_MRWA" = 1 ] && echo --mrwa) $([ "${ZSOURCE_COPY:-0}" = 1 ] && echo --copy --fit "${ZSOURCE_FIT:-0}")
   while IFS= read -r l; do zs+=("$l"); done < "$D/zsource/puts.txt"
   py "$REPO/src/disc/iso_build.py" layout "$REF" -o "$D/layout_ref.json"
@@ -316,6 +336,7 @@ stage_verify() {
 STAGES=("$@"); [ ${#STAGES[@]} -gt 0 ] || STAGES=(fetch check factory conflate routing extract levels index street assemble release verify)
 mkdir -p "$WORK"
 inputs_used                                   # a resumed build uses what an earlier fetch stage chose
+set_stamps                                    # ... and the stamps that go with it
 log "kiwi-tools $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo '?')  profile=$(basename "$PROFILE") (disc $DISC, $VERSION_TEXT)  bbox=$BBOX  mrwa=$USE_MRWA  WORK=$WORK"
 for s in "${STAGES[@]}"; do
   declare -F "stage_$s" >/dev/null || { echo "unknown or not yet implemented stage: $s" >&2; exit 2; }

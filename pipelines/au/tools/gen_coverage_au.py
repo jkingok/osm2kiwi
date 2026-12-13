@@ -19,6 +19,7 @@ colours the factory image itself uses, so day/night palettes stay valid.
 
   python3 gen_coverage_wa.py REF.iso LEVELS.json.gz BOXES.json OUTDIR [--tag "WA OSM 261127"]
         [--credits --version R26_V02 --date 2026-11-29]   page 2 (NZC*) = credits page instead of the Perth inset
+        [--mrwa]                                            credits also name Main Roads WA (its data was merged in)
         [--watermark]                                       old behaviour: print the file path on every page
 """
 import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every src/<area>/ importable, sets KIWI_WORK
@@ -150,6 +151,8 @@ CREDITS = [
     ("", "text"),
     ("NOT AN OFFICIAL TOYOTA OR DENSO PRODUCT", "text2"),
 ]
+if "--mrwa" in sys.argv:   # Main Roads WA layers merged into the map (build_all.sh USE_MRWA=1): credit them too
+    CREDITS[7:7] = [("ROADS, SPEED, NAMES: MAIN ROADS WA", "text"), ("CC BY 4.0", "text")]
 
 def render_credits(b, version, date):
     """Page 2: credits printed into the bitmap. Top-right quarter kept clear: the head unit overlays its
