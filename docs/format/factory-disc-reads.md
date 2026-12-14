@@ -28,7 +28,7 @@ region list, so nothing of the parcel's map content is in the folder.
 |---|---|---|
 | ALLDATA.KWI Denso support records (records 4, 6, 7, 21, 27 of the Management Header Table and the graphics block after them) | [disc_bind.py](/src/disc/disc_bind.py) | the unit's own support data; copied after the common map, at the same place within a 2048-byte sector as on that disc, and the record table entries pointed at the copy |
 | the disc's file system and every file not rebuilt (firmware, voice, symbols, `LOADING.KWI`, kept indexes) | [iso_build.py](/src/disc/iso_build.py) | the image is built from that disc's layout |
-| the whole disc | [iso_audit.py](/src/disc/iso_audit.py), [preburn_check.py](/src/disc/preburn_check.py) | no factory map content left (`CLEAN`), structure checks against the disc it is for |
+| the whole disc | [iso_audit.py](/src/disc/iso_audit.py), [preburn_check.py](/src/disc/preburn_check.py) | no factory map content left (`CLEAN`), structure checks against the disc it is for; the audit accepts that disc's own Denso records only where its tables show no map at or after record 4 and the image holds a byte-for-byte copy of them |
 | the whole disc | [make_release.py](/pipelines/release/make_release.py) | the recipe of files to take or patch, made from the disc the downloader owns |
 
 ## The common map

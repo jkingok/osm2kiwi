@@ -299,6 +299,20 @@ def main():
           and 'Denso record 27: same content, placed differently' in p.stdout,
           '4. 2900 vs 2410: the grid differs (exit 1), record 21 differs, the others are placed differently')
     print(p.stdout)
+
+    # 5. the content audit takes each disc's own Denso records, copied verbatim, and nothing else
+    import json
+    for iso, name in ((iso2, '3100'), (iso3, '2410')):
+        cand = w / ('cand_%s.iso' % name)
+        run(HERE / 'iso_build.py', 'layout', iso, '-o', w / ('lay_%s.json' % name))
+        run(HERE / 'iso_build.py', 'build', w / ('lay_%s.json' % name), cand, '--put', '/ALLDATA.KWI=%s' % (w / ('final_%s.KWI' % name)))
+        js = w / ('audit_%s.json' % name); run(HERE / 'iso_audit.py', cand, iso, '--json', js, ok=(0, 1))
+        t = json.load(open(js))["denso_tail"]
+        check(t['candidate_rec4'] is not None and t['exempt_blocks'] > 0,
+              '5. %s: the audit exempts that disc\'s own Denso records (%d blocks)' % (name, t['exempt_blocks']))
+    js = w / 'audit_wrong.json'; run(HERE / 'iso_audit.py', w / 'cand_2410.iso', iso2, '--json', js, ok=(0, 1))
+    check(json.load(open(js))['denso_tail']['candidate_rec4'] is None,
+          '5. 2410 image audited against the 3100 disc: no Denso exemption (not that disc\'s records)')
     print('ALL PASSED' if good else 'SOME CHECKS FAILED'); sys.exit(0 if good else 1)
 
 

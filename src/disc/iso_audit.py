@@ -48,8 +48,30 @@ EXEMPT_BLOCKS = {
 # recs 4, 6, 7 (549 MB) and 27 are byte-identical on the 2014 (2410), 2017 (2900) and V25 discs;
 # rec 21 (2-bit cell mask, 63,744 B) differs in 912 bytes between releases. Carried verbatim by kiwi_compact.py (no --drop-tail)
 # because the head unit draws nothing without them (first car test, 2026-11-27; ISO_COMPARE.md).
-# Pinned by the sha256 of the factory span, and only exempt at/after the candidate's own rec 4.
+# Only exempt at/after the candidate's own rec 4, and only when the factory span is known to hold no map: pinned by
+# the sha256 of the 2900 span; for any other factory disc (the 2014 2410 has its own rec 21 and other record places),
+# shown from that disc's own tables (no parcel or parcel management information at or after its rec 4) and only when
+# the candidate's span is a byte-for-byte copy of it (disc_bind.py finishes the common map with each disc's own tail).
 DENSO_TAIL_SHA256 = "8727ed4581346ee7"
+def map_end(iso, lba, ln):
+    """End of the last parcel or parcel management information in the factory ALLDATA, from its own tables."""
+    from disc_params import Slice, structure
+    from kiwi_levels import Alldata
+    A = Alldata(Slice(iso.f, lba * SS, ln))
+    keep = structure(A, ln)[0]
+    return max([o + n for o, n in keep[1:]] + [p['off'] + p['size'] for p in A.parcels()])
+def same_span(cand, clba, clen, c_lo, fact, flba, flen, f_lo):
+    """The candidate ALLDATA from c_lo is the factory ALLDATA from f_lo, byte for byte (then zero padding only)."""
+    n = flen - f_lo
+    if clen - c_lo < n: return False
+    pos = 0
+    while pos < n:
+        k = min(1 << 24, n - pos)
+        cand.f.seek(clba * SS + c_lo + pos); fact.f.seek(flba * SS + f_lo + pos)
+        if cand.f.read(k) != fact.f.read(k): return False
+        pos += k
+    cand.f.seek(clba * SS + c_lo + n)
+    return not cand.f.read(clen - c_lo - n).strip(b"\0")
 def mgmt_rec_off(read, rec):
     v, = struct.unpack(">I", read(2048 + 18 * (rec - 1), 4))
     return None if v in (0, 0xFFFFFFFF) else (v >> 8) * SS + (v & 0x3F) * 32
@@ -57,13 +79,14 @@ def denso_tail(iso, lba, ln):
     """(start offset, set of block hashes) of the factory ALLDATA Denso tail, verified by sha256."""
     def read(o, n): iso.f.seek(lba * SS + o); return iso.f.read(n)
     lo = mgmt_rec_off(read, 4)
-    if lo is None: return None, set()
+    if lo is None: return None, set(), False
     h = hashlib.sha256(); iso.f.seek(lba * SS + lo); left = ln - lo
     while left > 0:
         b = iso.f.read(min(left, 1 << 24)); h.update(b); left -= len(b)
-    if not h.hexdigest().startswith(DENSO_TAIL_SHA256): return None, set()
+    pinned = h.hexdigest().startswith(DENSO_TAIL_SHA256)
+    if not pinned and map_end(iso, lba, ln) > lo: return None, set(), False
     first = -(-lo // SS) * SS                       # whole blocks only (block at lo also holds parcel bytes)
-    return lo, {hh for off, hh in blocks(iso, lba + first // SS, ln - first)}
+    return lo, {hh for off, hh in blocks(iso, lba + first // SS, ln - first)}, pinned
 
 def periodic(b):
     """True for structural filler: the block (trailing zeros stripped) repeats a pattern of <= 16 bytes."""
@@ -106,13 +129,17 @@ def main():
     for p, (lba, ln) in F.items():
         if is_map(p): H.update(h for _, h in blocks(fact, lba, ln))
     print(f"factory map blocks hashed: {len(H):,}")
-    tail_lo, TAILH = denso_tail(fact, *F["/ALLDATA.KWI"]) if "/ALLDATA.KWI" in F else (None, set())
+    tail_lo, TAILH, pinned = denso_tail(fact, *F["/ALLDATA.KWI"]) if "/ALLDATA.KWI" in F else (None, set(), False)
     c_tail = None
     if "/ALLDATA.KWI" in C and TAILH:
         cl = C["/ALLDATA.KWI"][0]
         def cread(o, n): cand.f.seek(cl * SS + o); return cand.f.read(n)
         c_tail = mgmt_rec_off(cread, 4)
+        if c_tail is not None and not pinned and not same_span(cand, *C["/ALLDATA.KWI"], c_tail, fact,
+                                                                 *F["/ALLDATA.KWI"], tail_lo):
+            c_tail = None                           # not a verbatim copy of this disc's own tail: no exemption
     rep["denso_tail"] = {"factory_rec4": tail_lo, "candidate_rec4": c_tail, "exempt_blocks": 0}
+    if c_tail is not None and not pinned: rep["denso_tail"]["checked"] = "no map at or after factory rec 4; copied verbatim"
     for p in rep["new_or_changed"]:
         if not is_map(p): continue
         lba, ln = C[p]; hits = tot = 0; first = None
