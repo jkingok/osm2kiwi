@@ -13,6 +13,8 @@
 #   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check;
 #                RELEASE_COMPRESS=xz (default), zstd (downloaders need Python 3.14+ or the zstandard package) or zlib
 #   MAP_VERSION=Rnn_Vnn, MAP_DATE=YYYY-MM-DD  build with this version / date instead of the profile's (src/disc/disc_stamps.py)
+#   DETAIL_LIMITS  the pre-burn gate's per-parcel detail limits (src/core/detail_limits.py), e.g. car-2026-12,L0.mls=1100;
+#                  default: the profile's DETAIL_LIMITS, else the newest limit set. Changes the gate's verdict, not the disc.
 # Every stage writes only inside WORK and leaves a marker (WORK/.done_<stage>); a stage that is asked for again
 # is re-run from scratch. Nothing here reads the clock: version strings and stamps come from the profile, and are written
 # the same everywhere (VERSION.TXT, ALLDATA data version, INDEXDAT stamp, coverage pictures and credits page). When the
@@ -24,8 +26,10 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROFILE="${1:?usage: build_all.sh PROFILE [STAGE...]   (e.g. pipelines/au/discs/disc6.env)}"; shift
 [ -f "$PROFILE" ] || PROFILE="$REPO/$PROFILE"
 [ -f "$PROFILE" ] || { echo "no such profile: $PROFILE" >&2; exit 2; }
+U_DETAIL_LIMITS="${DETAIL_LIMITS:-}"            # from the environment: overrides the profile's
 # shellcheck disable=SC1090
 source "$PROFILE"
+DETAIL_LIMITS="${U_DETAIL_LIMITS:-${DETAIL_LIMITS:-}}"   # empty = the newest set (detail_limits.py DEFAULT)
 : "${DISC:?}" "${VERSION_TEXT:?}" "${DATA_VERSION:?}" "${VOLUME_ID:?}" "${INDEXDAT_STAMP:?}" "${COVERAGE_TAG:?}"
 KIWI_WORK="${KIWI_WORK:-$(cd "$REPO/.." && pwd)}"; export KIWI_WORK
 WORK="${WORK:-$KIWI_WORK/build_$(basename "$PROFILE" .env)}"
@@ -314,7 +318,7 @@ stage_assemble() {
      "${cov[@]}" "${zs[@]}" --version-text "$VERSION_TEXT" --size-limit "$SIZE_LIMIT"
   py "$REPO/src/disc/iso_audit.py" "$D/$ISO_NAME" "$REF" --json "$D/audit.json"
   py "$REPO/src/disc/preburn_check.py" "$D/$ISO_NAME" "$REF" --skip-audit --no-disc-log --json "$D/preburn.json" \
-     || { [ "${PREBURN_STRICT:-1}" = 1 ] && return 1; echo "preburn: not all checks pass (PREBURN_STRICT=0)"; }
+     ${DETAIL_LIMITS:+--limits "$DETAIL_LIMITS"} || { [ "${PREBURN_STRICT:-1}" = 1 ] && return 1; echo "preburn: not all checks pass (PREBURN_STRICT=0)"; }
   sha "$D/$ISO_NAME"
 }
 

@@ -11,7 +11,7 @@ sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() 
 os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
 import sys, struct
 from kiwi_levels import Alldata, U2, U4
-OMAX = {0: (919, 3430, 6070), 1: (1593, 4807, 5392), 2: (1548, 5336, 5935), 3: (1729, 4229, 6573), 4: (1190, 2783, 3895)}
+from detail_limits import FACTORY_OMAX as OMAX     # the generators' 90% targets stay on the factory maxima
 A = Alldata(sys.argv[1]); seen = set(); over = []; worst = {}
 for p in A.parcels(set(OMAX)):
     if p["off"] in seen: continue

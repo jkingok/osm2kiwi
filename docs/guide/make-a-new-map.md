@@ -35,6 +35,7 @@ Edit `mymap.env`:
 | `USE_MRWA` | `1` to merge Main Roads WA data (needs `opendata/mrwa/`), `0` for OpenStreetMap only |
 | `ISO_NAME` | a file name for the image |
 | `BBOX` | optional: `west,south,east,north` to build only a test area (for development; never burn it) |
+| `DETAIL_LIMITS`, `PREBURN_STRICT` | delete both lines: they keep the published R26_V04's pre-burn verdict (factory limits, report and go on). Without them the pre-burn check uses the newest detail limits ([detail_limits.py](/src/core/detail_limits.py)) and stops the build on any parcel over them. To try a higher limit, set e.g. `DETAIL_LIMITS=car-2026-12,L0.mls=1100`, and check those tiles in the car |
 | `COVERAGE_CREDITS` | optional: `0` to show a map inset on the second coverage page instead of the credits page. The credits page prints the version from `VERSION_TEXT` and the date from `INDEXDAT_STAMP`, so leave it on for a disc you share |
 
 Commit the profile: `/ZSOURCE` on the disc records the commit the disc was built from.

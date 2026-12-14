@@ -18,8 +18,7 @@ import sys, os, json, hashlib, argparse
 from PIL import Image, ImageDraw
 from kiwi_levels import Alldata, parcel_geometry
 from kiwi_preview import frames, background, roads, names, COL, RCOL
-FMAX = {0: (122976, 111678, 20020, 15774), 1: (130176, 122198, 42442, 4858), 2: (130880, 129134, 104564, 3354),
-        3: (130720, 119036, 92708, 2296), 4: (119264, 78600, 102452, 1746), 5: (39072, 38862, 38862, 154), 6: (7968, 7584, 7584, 238)}
+from detail_limits import FACTORY_FMAX as FMAX
 
 def levels_arg(s):
     a, _, b = s.partition('-'); return list(range(int(a), int(b or a) + 1))

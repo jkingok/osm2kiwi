@@ -91,7 +91,9 @@ kiwi-tools/.venv/bin/python kiwi-tools/pipelines/wa/steps/verify_outputs.py buil
 Success ends with `0 bad`. The disc image is `build_au_r26_v04/disc/AU_R26_V04_osm.iso` (sha256 `5f628fe6…e182`).
 
 The pre-burn check reports two known street tiles in Melbourne over the factory road-object maximum (Footscray and Deer
-Park); Disc 4 and Disc 5 carried the same tiles without trouble. Every other check passes.
+Park); Disc 4 and Disc 5 carried the same tiles without trouble. Every other check passes. This profile keeps the
+factory limits it was judged by (`DETAIL_LIMITS=factory`), so the check reports the two tiles and the build goes on.
+New profiles use the newer limits in [detail_limits.py](/src/core/detail_limits.py), which allow those two tiles.
 
 Next: [preview it](/docs/guide/preview.md), then [burn and check it](/docs/guide/burning.md).
 

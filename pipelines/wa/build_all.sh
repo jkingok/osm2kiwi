@@ -13,6 +13,8 @@
 #   RELEASE_DIR  where the release stage puts what you may share (default: WORK/release); RELEASE_SELFTEST=0 skips its check;
 #                RELEASE_COMPRESS=xz (default), zstd (downloaders need Python 3.14+ or the zstandard package) or zlib
 #   MAP_VERSION=Rnn_Vnn, MAP_DATE=YYYY-MM-DD  build with this version / date instead of the profile's (src/disc/disc_stamps.py)
+#   DETAIL_LIMITS  the pre-burn gate's per-parcel detail limits (src/core/detail_limits.py), e.g. car-2026-12,L0.mls=1100;
+#                  default: the profile's DETAIL_LIMITS, else the newest limit set. Changes the gate's verdict, not the disc.
 #
 # Stages
 #   check     sha256 of every upstream input and the factory ISO; toolchain versions
@@ -28,11 +30,13 @@ export LC_ALL=C TZ=UTC PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROFILE="${1:?usage: build_all.sh PROFILE [STAGE...]   (e.g. pipelines/wa/discs/disc1.env)}"; shift
 [ -f "$PROFILE" ] || PROFILE="$REPO/$PROFILE"
+U_DETAIL_LIMITS="${DETAIL_LIMITS:-}"            # from the environment: overrides the profile's
 [ -f "$PROFILE" ] || { echo "no such profile: $PROFILE" >&2; exit 2; }
 # shellcheck disable=SC1090
 source "$PROFILE"
 : "${DISC:?}" "${VERSION_TEXT:?}" "${DATA_VERSION:?}" "${VOLUME_ID:?}" "${INDEXDAT_STAMP:?}" "${COVERAGE_TAG:?}"
 KEEP_DENSO_TAIL="${KEEP_DENSO_TAIL:-1}"; CANONICAL_CONTENT="${CANONICAL_CONTENT:-1}"
+DETAIL_LIMITS="${U_DETAIL_LIMITS:-${DETAIL_LIMITS:-}}"   # empty = the newest set (detail_limits.py DEFAULT)
 SIZE_LIMIT="${SIZE_LIMIT:-dvd+r}"; ISO_NAME="${ISO_NAME:-WA_disc$DISC.iso}"; USE_MRWA="${USE_MRWA:-0}"
 COVERAGE_CREDITS="${COVERAGE_CREDITS:-1}"   # 1 = coverage page 2 is the credits page with the map version and date
 PRADO="${KIWI_WORK:-${PRADO:-$(cd "$REPO/.." && pwd)}}"; export KIWI_WORK="$PRADO"
@@ -180,9 +184,11 @@ stage_assemble() {
   log "assemble/iso: TomTom audit (must say CLEAN) and pre-burn structure gate"
   py "$REPO/src/disc/iso_audit.py" "$ISO_OUT" "$REF" --json "$I/audit.json"
   if [ "${PREBURN_STRICT:-1}" = 1 ]; then
-    py "$REPO/src/disc/preburn_check.py" "$ISO_OUT" "$REF" --skip-audit --no-disc-log --json "$I/preburn.json"
+    py "$REPO/src/disc/preburn_check.py" "$ISO_OUT" "$REF" --skip-audit --no-disc-log --json "$I/preburn.json" \
+       ${DETAIL_LIMITS:+--limits "$DETAIL_LIMITS"}
   else   # older discs (Disc 1) predate some gate checks; report, don't stop
-    py "$REPO/src/disc/preburn_check.py" "$ISO_OUT" "$REF" --skip-audit --no-disc-log --json "$I/preburn.json" || echo "preburn: not all checks pass (PREBURN_STRICT=0)"
+    py "$REPO/src/disc/preburn_check.py" "$ISO_OUT" "$REF" --skip-audit --no-disc-log --json "$I/preburn.json" \
+       ${DETAIL_LIMITS:+--limits "$DETAIL_LIMITS"} || echo "preburn: not all checks pass (PREBURN_STRICT=0)"
   fi
   sha "$ISO_OUT"
 }

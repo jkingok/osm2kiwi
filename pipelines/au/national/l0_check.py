@@ -4,7 +4,7 @@
 # dependencies = ["shapely==2.2.0"]
 # ///
 """l0_check.py SHARD_DIR... [--json OUT.json] - level-0 parcels of street shards (lv0.json.gz + l0r.json.gz) measured
-against the factory per-parcel maxima that preburn_check.py gates on: parcel size, background / name / road frame
+against the factory per-parcel maxima (detail_limits.py "factory"): parcel size, background / name / road frame
 sizes, and road objects (MultiLinks, nodes, shape points). Prints the parcels over a limit, with whether the parcel is
 integrated (several basic slots: it can be split into regular parcels, see l0_split_dense.py)."""
 import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every src/<area>/ importable, sets KIWI_WORK
@@ -13,9 +13,12 @@ sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() 
 os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
 import json, gzip, base64, struct
 import kiwi_build_levels as K
+from detail_limits import FACTORY_FMAX, FACTORY_OMAX, FMAX_FIELDS, OMAX_FIELDS
 
-FMAX0 = dict(parcel=122976, road=111678, bg=20020, name=15774)      # preburn_check FMAX[0]
-OMAX0 = dict(mls=919, nodes=3430, pts=6070)                          # preburn_check OMAX[0]
+# Always the factory maxima, whatever limits the pre-burn gate uses: this list decides which merged tiles the street
+# step splits (l0_deint_boxes.py), so it shapes the disc, and published discs must rebuild the same.
+FMAX0 = dict(zip(FMAX_FIELDS, FACTORY_FMAX[0]))
+OMAX0 = dict(zip(OMAX_FIELDS, FACTORY_OMAX[0]))
 U2 = lambda b, o: struct.unpack_from('>H', b, o)[0]; U4 = lambda b, o: struct.unpack_from('>I', b, o)[0]
 
 def road_objects(f):
