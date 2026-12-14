@@ -23,7 +23,8 @@ missing ALLDATA tables and its reused R24_V13 identity (ISO_COMPARE.md).
  5 denso      tail records 4,6,7,21,27 keep the factory spacing; 4,6,7,27 byte-identical to factory
  6 parcels    parcel mgmt frame, block tables, PMIs and every parcel lie inside the file and end
               before the first tail record
- 7 identity   VERSION.TXT is 'COMMENT=ver.Rnn_Vnn;' (20 B) and not a known release; volume id NNNNNN-NNNN
+ 7 identity   VERSION.TXT is 'COMMENT=ver.Rnn_Vnn;' (20 B; or 'COMMENT=ver.Ann_Rnn_Vnn;', 24 B, naming the factory disc
+              it was finished from) and not a known release; volume id NNNNNN-NNNN
               in all 7 places and not a known release; ALLDATA data version not a known release;
               media version one the firmware already accepted; INDEXDAT stamp not a known release
  8 index      every IDX file named in INDEXDAT.KWI exists on the disc
@@ -183,7 +184,8 @@ def main():
     check("parcels and PMIs inside ALLDATA, before the Denso tables", not probs and np > 0, f"{np:,} parcel slots" + ("; " + "; ".join(probs) if probs else ""))
     # 7 identity ---------------------------------------------------------------------------
     vt = read_file(C, CF["/VERSION.TXT"])
-    check("VERSION.TXT format", re.fullmatch(rb"COMMENT=ver\.R\d\d_V\d\d;", vt) is not None, vt.decode("latin-1"))
+    # optional Ann_ prefix: the factory disc an image was finished from (A13 = factory R24_V13), with several discs
+    check("VERSION.TXT format", re.fullmatch(rb"COMMENT=ver\.(A\d\d_)?R\d\d_V\d\d;", vt) is not None, vt.decode("latin-1"))
     check("VERSION.TXT is a new release", vt not in KNOWN_VERSION_TXT, vt.decode("latin-1"))
     vids = [prof["iso_vds"][0]["volume_id"].strip("\0 "), prof["udf_vds"]["main"][0]["volume_id"], prof["fsd"]["lv_id"], prof["fsd"]["fs_id"]]
     vids += [v["lv_id"] for v in prof["udf_vds"]["main"] if "lv_id" in v]

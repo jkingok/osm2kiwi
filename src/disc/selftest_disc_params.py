@@ -188,6 +188,8 @@ def factory_disc(w, edition, volid):
         node('INDEXDAT.KWI', path=f('INDEXDAT.KWI', b'DCTR2.30_AU\0' + r.randbytes(8000))),
         node('COVERAGE', [node('AUC_D.BMP', path=f('AUC_D.BMP', bmp(r.randbytes(4000))))]),
         node('IDX', idx),
+        node('VERSION.TXT', path=f('VERSION.TXT', {1: b'COMMENT=ver.R24_V13;', 2: b'COMMENT=ver.R25_V14;',
+                                                   3: b'COMMENT=ver.R21_V10;'}[edition])),
     ])
     iso = os.path.join(w, 'factory_%s.iso' % volid[-4:])
     build({'ref_image': '', 'volume': fake_volume(volid), 'tree': tree}, iso)
@@ -313,6 +315,9 @@ def main():
     js = w / 'audit_wrong.json'; run(HERE / 'iso_audit.py', w / 'cand_2410.iso', iso2, '--json', js, ok=(0, 1))
     check(json.load(open(js))['denso_tail']['candidate_rec4'] is None,
           '5. 2410 image audited against the 3100 disc: no Denso exemption (not that disc\'s records)')
+    # 6. the tag that VERSION.TXT carries with several discs
+    tags = [run(HERE / 'disc_params.py', 'tag', i).stdout.strip() for i in (iso1, iso3)]
+    check(tags == ['A13', 'A10'], '6. disc tags from the factory VERSION.TXT: 2900 %s, 2410 %s' % tuple(tags))
     print('ALL PASSED' if good else 'SOME CHECKS FAILED'); sys.exit(0 if good else 1)
 
 

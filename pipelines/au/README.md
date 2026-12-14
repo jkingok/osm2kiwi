@@ -53,5 +53,9 @@ uv run src/disc/disc_params.py compare params_2900 params_2410
 be finished with that disc, but test it in the car before sharing it). `disc` runs the same check for each other disc
 and reports it without stopping. The first disc in `FACTORY_DISCS` gives the parameters; otherwise every disc is
 treated alike: with more than one, each gets `WORK/disc/<part number>/<image>_<part number>.iso` and
-`WORK/release/<part number>/`. A one-disc build keeps the paths in the profile's `.sha256`. `uv run src/disc/selftest_disc_params.py` checks the tools on three
+`WORK/release/<part number>/`. A one-disc build keeps the paths in the profile's `.sha256`. With more than one disc,
+each image's `VERSION.TXT` also names the factory disc it was finished from, so the unit shows which one is in the car:
+`COMMENT=ver.A13_R26_V05;` on the 2017 disc (factory `R24_V13`), `ver.A10_R26_V05;` on the 2014 disc (factory
+`R21_V10`). That is 24 bytes, where every disc tested so far had 20; check the version screen on the first burn
+(`DISC_TAG=0` turns it off, `DISC_TAG=1` turns it on for a one-disc build). `uv run src/disc/selftest_disc_params.py` checks the tools on three
 synthetic discs (a few seconds, no factory data). The WA pipeline is unchanged.

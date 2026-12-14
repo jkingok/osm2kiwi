@@ -10,6 +10,7 @@ read once into a folder, so the build itself runs without the disc image.
   disc_params.py show PARAMS_DIR                     what a parameters folder holds, in one screen
   disc_params.py compare PARAMS_A PARAMS_B           do two discs share what a common map is built on?
   disc_params.py check PARAMS_DIR FACTORY.iso        can a map built on PARAMS_DIR be finished with this disc?
+  disc_params.py tag FACTORY.iso                     the disc's tag for VERSION.TXT: A13 for factory R24_V13
 
 A parameters folder mirrors the paths on the disc, so every build step that used to read the extracted factory files
 reads it unchanged:
@@ -292,12 +293,28 @@ def cmd_check(a):
     return report(load(a.params), B, os.path.basename(a.iso))
 
 
+def disc_tag(iso_path):
+    """'A13' for a factory disc whose VERSION.TXT is COMMENT=ver.R24_V13; (the factory release number, Vnn)."""
+    import re
+    iso = ISO(iso_path); r = iso.find('/VERSION.TXT')
+    if not r: raise SystemExit('%s: no VERSION.TXT' % iso_path)
+    iso.f.seek(r[0] * SS); vt = iso.f.read(r[1])
+    m = re.fullmatch(rb'COMMENT=ver\.R\d\d_V(\d\d);', vt.strip())
+    if not m: raise SystemExit('%s: VERSION.TXT %r is not COMMENT=ver.Rnn_Vnn;' % (iso_path, vt))
+    return 'A' + m[1].decode()
+
+
+def cmd_tag(a):
+    print(disc_tag(a.iso)); return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0]); sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('extract'); p.add_argument('iso'); p.add_argument('out'); p.set_defaults(fn=cmd_extract)
     p = sub.add_parser('show'); p.add_argument('params'); p.set_defaults(fn=cmd_show)
     p = sub.add_parser('compare'); p.add_argument('a'); p.add_argument('b'); p.set_defaults(fn=cmd_compare)
     p = sub.add_parser('check'); p.add_argument('params'); p.add_argument('iso'); p.set_defaults(fn=cmd_check)
+    p = sub.add_parser('tag'); p.add_argument('iso'); p.set_defaults(fn=cmd_tag)
     a = ap.parse_args(); sys.exit(a.fn(a))
 
 

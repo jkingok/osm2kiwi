@@ -29,6 +29,8 @@
 #   FACTORY_DISCS  the factory disc images in KIWI_WORK to finish the map for, separated by ";" (default: the profile's,
 #                  else "464210-2900 Aus 24 NZ 13.iso"); the parameters are read from the first (only it needs the
 #                  checksum in the profile's INPUTS); the images and releases are alike for every disc
+#   DISC_TAG       1: put the factory disc's tag in VERSION.TXT (COMMENT=ver.A13_R26_V05; for factory R24_V13); 0: don't.
+#                  Default: on with more than one factory disc, off with one (the published discs keep their 20 bytes)
 #   DISC_PARAMS    an existing disc parameters folder (an earlier build's WORK/params, or disc_params.py extract):
 #                  the build then needs no factory disc until the `disc` stage
 #   DETAIL_LIMITS  the pre-burn gate's per-parcel detail limits (src/core/detail_limits.py), e.g. car-2026-12,L0.mls=1100;
@@ -354,15 +356,24 @@ stage_map() {
 multi() { [ "${#DISCS[@]}" -gt 1 ]; }
 disc_dir() { if multi; then printf '%s/%s' "$D" "$(part_of "${DISCS[$1]}")"; else printf '%s' "$D"; fi; }
 disc_iso() { if multi; then printf '%s_%s.iso' "${ISO_NAME%.iso}" "$(part_of "${DISCS[$1]}")"; else printf '%s' "$ISO_NAME"; fi; }
+# VERSION.TXT for a disc. More than one disc (or DISC_TAG=1): the factory disc's tag in front, so the unit shows which
+# disc the image was finished from: COMMENT=ver.A13_R26_V05; (factory R24_V13) or ver.A10_R26_V05; (factory R21_V10).
+disc_vt() {
+  if { multi && [ "${DISC_TAG:-1}" = 1 ]; } || [ "${DISC_TAG:-}" = 1 ]; then
+    local tag; tag=$(py "$REPO/src/disc/disc_params.py" tag "$KIWI_WORK/${DISCS[$1]}")
+    printf '%s' "${VERSION_TEXT/ver./ver.${tag}_}"
+  else printf '%s' "$VERSION_TEXT"; fi
+}
 
 stage_disc() {   # finish the common map for each factory disc: its Denso records, its image layout, audit, pre-burn gate
-  local i img out iso cov=() zs=() f l
+  local i img out iso vt cov=() zs=() f l
   while IFS= read -r f; do cov+=(--put "/${f#$D/coverage/}=$f"); done < <(find "$D/coverage/COVERAGE" -name '*.BMP' | LC_ALL=C sort)
   while IFS= read -r l; do zs+=("$l"); done < "$D/zsource/puts.txt"
   for i in "${!DISCS[@]}"; do
     img="$KIWI_WORK/${DISCS[$i]}"; out=$(disc_dir "$i"); iso=$(disc_iso "$i")
     [ -f "$img" ] || { echo "factory disc image not found: $img" >&2; exit 2; }
-    log "disc: finishing the map for $(basename "$img") -> ${out#$WORK/}/$iso"
+    vt=$(disc_vt "$i")
+    log "disc: finishing the map for $(basename "$img") -> ${out#$WORK/}/$iso ($vt)"
     mkdir -p "$out"
     if [ "$i" != 0 ] || [ -n "$DISC_PARAMS" ]; then
       py "$REPO/src/disc/disc_params.py" check "$F" "$img" \
@@ -374,7 +385,7 @@ stage_disc() {   # finish the common map for each factory disc: its Denso record
     py "$REPO/src/disc/iso_build.py" build "$out/layout.json" "$out/$iso" \
        --put "/ALLDATA.KWI=$out/ALLDATA.KWI" --put "/REGION.KWI=$D/REGION.KWI" \
        --put-dir "/IDX=$I/set/IDX" --prune --put "/INDEXDAT.KWI=$D/INDEXDAT.KWI" \
-       "${cov[@]}" "${zs[@]}" --version-text "$VERSION_TEXT" --size-limit "$SIZE_LIMIT"
+       "${cov[@]}" "${zs[@]}" --version-text "$vt" --size-limit "$SIZE_LIMIT"
     py "$REPO/src/disc/iso_audit.py" "$out/$iso" "$img" --json "$out/audit.json"
     py "$REPO/src/disc/preburn_check.py" "$out/$iso" "$img" --skip-audit --no-disc-log --json "$out/preburn.json" \
        ${DETAIL_LIMITS:+--limits "$DETAIL_LIMITS"} || { [ "${PREBURN_STRICT:-1}" = 1 ] && return 1; echo "preburn: not all checks pass (PREBURN_STRICT=0)"; }
@@ -383,13 +394,13 @@ stage_disc() {   # finish the common map for each factory disc: its Denso record
 }
 
 stage_release() {   # per factory disc: what others need besides that disc: our files, a recipe for the rest, the splice script
-  local ver i img rel base="${RELEASE_DIR:-$WORK/release}" part
-  ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
+  local ver vt i img rel base="${RELEASE_DIR:-$WORK/release}" part
   for i in "${!DISCS[@]}"; do
     img="$KIWI_WORK/${DISCS[$i]}"; part=$(part_of "$img")
+    vt=$(disc_vt "$i"); ver=$(printf '%s' "$vt" | sed -E 's/.*ver\.([^;]*);.*/\1/')
     rel="$base"; ! multi || rel="$base/$part"
     log "release: for $(basename "$img"): shareable files and splice_disc.py in $rel, zipped beside it (checked by splicing that disc again)"
-    py "$REPO/pipelines/release/make_release.py" "$(disc_dir "$i")/$(disc_iso "$i")" "$img" "$rel" --version-text "$VERSION_TEXT" \
+    py "$REPO/pipelines/release/make_release.py" "$(disc_dir "$i")/$(disc_iso "$i")" "$img" "$rel" --version-text "$vt" \
        --title "Australia map disc $ver ($COVERAGE_TAG) for Denso KIWI DVD navigation, factory disc $part" \
        --factory-label "$(basename "$img" .iso)" \
        --report "$WORK/release_report$(! multi || echo "_$part").tsv" --compress "${RELEASE_COMPRESS:-xz}" \
