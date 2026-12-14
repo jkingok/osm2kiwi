@@ -14,9 +14,9 @@
 #           INDEXDAT, coverage pictures, /ZSOURCE. It is the same whichever factory disc finishes it.
 #   disc    finishes the common map for each factory disc in FACTORY_DISCS (src/disc/disc_bind.py adds that disc's
 #           Denso support records to ALLDATA.KWI), builds its image from that disc's layout, audits it and runs the
-#           pre-burn gate against it. The first disc's image is WORK/disc/ISO_NAME; each other disc's is
-#           WORK/disc/<part number>/<ISO_NAME>_for_<part number>.iso.
-#   release one shareable release per factory disc (WORK/release, WORK/release_<part number>).
+#           pre-burn gate against it. With one disc the image is WORK/disc/ISO_NAME; with more, every disc's is
+#           WORK/disc/<part number>/<ISO_NAME without .iso>_<part number>.iso.
+#   release one shareable release per factory disc (one disc: WORK/release; more: WORK/release/<part number>).
 #
 # Environment (all optional):
 #   KIWI_WORK  work folder holding the inputs listed in the profile's INPUTS file (default: the folder above kiwi-tools)
@@ -27,7 +27,8 @@
 #                RELEASE_COMPRESS=xz (default), zstd (downloaders need Python 3.14+ or the zstandard package) or zlib
 #   MAP_VERSION=Rnn_Vnn, MAP_DATE=YYYY-MM-DD  build with this version / date instead of the profile's (src/disc/disc_stamps.py)
 #   FACTORY_DISCS  the factory disc images in KIWI_WORK to finish the map for, separated by ";" (default: the profile's,
-#                  else "464210-2900 Aus 24 NZ 13.iso"); the first is the one the parameters are read from
+#                  else "464210-2900 Aus 24 NZ 13.iso"); the parameters are read from the first (only it needs the
+#                  checksum in the profile's INPUTS); the images and releases are alike for every disc
 #   DISC_PARAMS    an existing disc parameters folder (an earlier build's WORK/params, or disc_params.py extract):
 #                  the build then needs no factory disc until the `disc` stage
 #   DETAIL_LIMITS  the pre-burn gate's per-parcel detail limits (src/core/detail_limits.py), e.g. car-2026-12,L0.mls=1100;
@@ -348,8 +349,11 @@ stage_map() {
   sha "$D/ALLDATA_common.KWI"
 }
 
-disc_dir() { if [ "$1" = 0 ]; then printf '%s' "$D"; else printf '%s/%s' "$D" "$(part_of "${DISCS[$1]}")"; fi; }
-disc_iso() { if [ "$1" = 0 ]; then printf '%s' "$ISO_NAME"; else printf '%s_for_%s.iso' "${ISO_NAME%.iso}" "$(part_of "${DISCS[$1]}")"; fi; }
+# One factory disc: WORK/disc/ISO_NAME, WORK/release. More than one: each disc alike, in a folder named by its part number:
+# WORK/disc/<part>/<ISO_NAME>_<part>.iso and WORK/release/<part>/.
+multi() { [ "${#DISCS[@]}" -gt 1 ]; }
+disc_dir() { if multi; then printf '%s/%s' "$D" "$(part_of "${DISCS[$1]}")"; else printf '%s' "$D"; fi; }
+disc_iso() { if multi; then printf '%s_%s.iso' "${ISO_NAME%.iso}" "$(part_of "${DISCS[$1]}")"; else printf '%s' "$ISO_NAME"; fi; }
 
 stage_disc() {   # finish the common map for each factory disc: its Denso records, its image layout, audit, pre-burn gate
   local i img out iso cov=() zs=() f l
@@ -383,12 +387,12 @@ stage_release() {   # per factory disc: what others need besides that disc: our 
   ver=$(printf '%s' "$VERSION_TEXT" | sed -E 's/.*ver\.([^;]*);.*/\1/')
   for i in "${!DISCS[@]}"; do
     img="$KIWI_WORK/${DISCS[$i]}"; part=$(part_of "$img")
-    rel="$base"; [ "$i" = 0 ] || rel="${base}_$part"
+    rel="$base"; ! multi || rel="$base/$part"
     log "release: for $(basename "$img"): shareable files and splice_disc.py in $rel, zipped beside it (checked by splicing that disc again)"
     py "$REPO/pipelines/release/make_release.py" "$(disc_dir "$i")/$(disc_iso "$i")" "$img" "$rel" --version-text "$VERSION_TEXT" \
        --title "Australia map disc $ver ($COVERAGE_TAG) for Denso KIWI DVD navigation, factory disc $part" \
        --factory-label "$(basename "$img" .iso)" \
-       --report "$WORK/release_report$([ "$i" = 0 ] || echo "_$part").tsv" --compress "${RELEASE_COMPRESS:-xz}" \
+       --report "$WORK/release_report$(! multi || echo "_$part").tsv" --compress "${RELEASE_COMPRESS:-xz}" \
        $([ "${RELEASE_SELFTEST:-1}" = 1 ] || echo --no-self-test)
   done
 }
