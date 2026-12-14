@@ -13,7 +13,8 @@ The recipe works file by file. Each file of BUILT.iso is one of:
   take     the same file on the factory disc, unchanged (LOADING.KWI, firmware, voice, symbols): nothing shipped;
   patch    a changed factory file that still holds factory content, as listed in --encumbered (default
            [encumbered.txt](/pipelines/release/encumbered.txt): ALLDATA.KWI, the NZ zone indexes): pieces copied from that
-           factory file, each with its offset, length and sha256, and pieces of our own bytes. A piece is found by
+           factory file, each with its offset, length and sha256 (in ALLDATA.KWI also its record and offset in it),
+           and pieces of our own bytes. A piece is found by
            whole 2048-byte blocks (a block moved by whole blocks, like the ALLDATA support tail, is found where it
            went) and, in a block that is at least half the same as its factory counterpart, by runs of 32 or more
            equal bytes that are not one repeated byte;
@@ -33,8 +34,9 @@ OUTDIR is emptied and then holds, for a GitHub Release or any other download pag
   SHA256SUMS
 and, beside OUTDIR, <name>-release.zip: the folder's files in one archive (top folder <name>-release/) for upload
 (stored, not compressed again; fixed dates and modes, so the same folder gives the same zip; --no-zip skips it). Users run `python3 splice_disc.py <their factory image>` in that folder. A factory disc that differs from ours gets
-warnings, not a refusal: a taken file that differs is used as it is, a patch piece that moved is looked for and
-used where it is found, and the result is compared with BUILT.iso's sha256.
+warnings, not a refusal: a taken file that differs is used as it is, a patch piece that moved is looked for (in
+ALLDATA.KWI through the user's own Management Header Table: pieces carry their record and offset in it) and used where
+it is found, and the result is compared with BUILT.iso's sha256, then file by file.
 
 The last step splices OUTDIR's own splice_disc.py with FACTORY.iso into a temporary image next to OUTDIR and checks
 it is identical to BUILT.iso (needs room for one more image; --no-self-test skips it). Nothing here reads the clock;
@@ -44,7 +46,7 @@ import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every sr
 _REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").is_file())
 sys.path[:0] = [str(d) for d in sorted((_REPO / "src").iterdir()) if d.is_dir() and str(d) not in sys.path]
 os.environ.setdefault("KIWI_WORK", str(_REPO.parent))  # work folder: inputs and outputs live outside the repo
-import argparse, concurrent.futures, contextlib, fnmatch, hashlib, io, json, lzma, shutil, subprocess, zipfile, zlib
+import argparse, concurrent.futures, contextlib, fnmatch, hashlib, io, json, lzma, re, shutil, struct, subprocess, zipfile, zlib
 import numpy as np
 import iso_build
 
@@ -228,6 +230,70 @@ def _blocks(disc, path):
     if rest: yield rest
 
 
+
+# ---------------------------------------------------------------- KIWI records (ALLDATA.KWI)
+FILLER = 64                    # a run of this many one-repeated bytes or more inside a small record is shipped, not copied
+SMALL_RECORD = 1 << 20         # records below this size have their filler runs shipped (record 21's cell mask)
+TABLE = (2048, 2048 + 18 * 40) # the Management Header Table: record addresses, shipped whole (a factory byte left in an
+                               # address, like the 32-byte unit that kiwi_compact keeps, would be wrong on another edition)
+
+
+def kiwi_records(read):
+    """{record number: byte offset} of the internal Management Header records of an ALLDATA.KWI (KIWI spec 5.2: 18-byte
+    records from byte 2048, DSA = sector << 8 | 32-byte unit, an empty file name = data in this file). Another factory
+    edition keeps the same record numbers but may space the Denso support records (4, 6, 7, 21, 27) differently."""
+    t = read(2048, 18 * 40); recs = {}
+    for i in range(len(t) // 18):
+        dsa, = struct.unpack_from(">I", t, 18 * i)
+        if dsa in (0, 0xFFFFFFFF) or any(t[18 * i + 6:18 * i + 18]): continue
+        recs[i + 1] = (dsa >> 8) * SS + (dsa & 0xFF) * 32
+    return recs
+
+
+def anchor_pieces(pieces, factory, path, recs):
+    """The Management Header Table shipped whole, copy pieces cut at every record start, filler at the end of a record (padding up to the next one) and filler
+    runs inside small records shipped as data, so each copy piece lies inside one record and can be found again
+    through the downloader's own record table (anchor_of)."""
+    fsize = factory.files[path][1]
+    starts = sorted(set(o for o in recs.values() if 0 < o < fsize))
+    out = []
+    def add(kind, a, n):
+        if n <= 0: return
+        o = out[-1] if out else None
+        if kind == "data":
+            if o and o[0] == "data": o[1] += n
+            else: out.append(["data", n])
+        else: out.append(["copy", a, n])
+    for p in pieces:
+        if p[0] != "copy": add("data", 0, p[1]); continue
+        a, n = p[1], p[2]
+        cuts = sorted({a, a + n} | {s for s in starts + [TABLE[0], TABLE[1]] if a < s < a + n})
+        for x, y in zip(cuts, cuts[1:]):
+            if TABLE[0] <= x < TABLE[1]: add("data", 0, y - x); continue      # the record table: always ours
+            k = max((i for i, s in enumerate(starts) if s <= x), default=None)
+            if k is None: add("copy", x, y - x); continue
+            end = starts[k + 1] if k + 1 < len(starts) else fsize
+            if end - starts[k] < SMALL_RECORD:
+                b = factory.read(path, x, y - x); k0 = 0
+                for m in re.finditer(rb"(.)\1{%d,}" % (FILLER - 1), b, re.S):
+                    add("copy", x + k0, m.start() - k0); add("data", 0, m.end() - m.start()); k0 = m.end()
+                add("copy", x + k0, y - x - k0)
+            elif y == end:                       # trailing padding of a large record
+                t = factory.read(path, max(x, y - (1 << 16)), min(y - x, 1 << 16))
+                m = re.search(rb"(.)\1*\Z", t, re.S); pad = m.end() - m.start() if m else 0
+                if pad < FILLER: pad = 0
+                add("copy", x, y - x - pad); add("data", 0, pad)
+            else:
+                add("copy", x, y - x)
+    return out
+
+
+def anchor_of(off, recs):
+    """[record, offset from its start] for the record a copy piece at `off` lies in, or [] before the first record."""
+    best = max(((o, r) for r, o in recs.items() if o <= off), default=None)
+    return [best[1], off - best[0]] if best else []
+
+
 # ---------------------------------------------------------------- main
 def sha_file(path):
     h = hashlib.sha256()
@@ -268,11 +334,15 @@ def main():
     files, report = [], []
     fsha = {}
     for path, (_, size) in built.files.items():
-        sha = built.sha(path); e = {"path": path, "how": "new", "size": size, "sha256": sha}
+        sha = built.sha(path); e = {"path": path, "how": "new", "size": size, "sha256": sha}; recs = {}
         if path in factory.files:
-            fsha[path] = factory.sha(path)
+            fsha[path] = factory.sha(path); fsize = factory.files[path][1]
             if fsha[path] == sha: e["how"] = "take"
-            elif enc(path): e["how"], e["pieces"] = "patch", pieces_for(built, factory, path)
+            elif enc(path):
+                e["how"], e["pieces"] = "patch", pieces_for(built, factory, path)
+                if path == "/ALLDATA.KWI":
+                    recs = {r: o for r, o in kiwi_records(lambda o, n: factory.read(path, o, n)).items() if o < fsize}
+                if recs: e["pieces"] = anchor_pieces(e["pieces"], factory, path, recs)
             else: e["how"] = "replace"
         elif enc(path):
             print(f"\r  note: {path} is listed as encumbered but is not on the factory disc; shipped in full")
@@ -287,6 +357,7 @@ def main():
                     h = hashlib.sha256()
                     for c in factory.ranges(path, p[1], p[2]): h.update(c)
                     p += [h.hexdigest(), hashlib.sha256(factory.read(path, p[1], min(p[2], SS))).hexdigest()[:16]]
+                    if recs: p += anchor_of(p[1], recs)
                     copied += p[2]
                 else:
                     p[:] = ["data", data.n, p[1]]

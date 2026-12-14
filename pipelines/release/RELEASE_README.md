@@ -55,8 +55,11 @@ the file into the window). It reads the file system of your factory image and ma
 
 It ends with `OK:` when the image is identical to the one built for this release (sha256 `@@OUTPUT_SHA256@@`).
 
-If your factory disc is another edition, it says which files or pieces differ, looks for pieces that moved, uses your
-files where they differ, and still writes the image, ending with a warning that it is not identical. Such an image is
+If your factory disc is another edition, it says which files or pieces differ, looks for pieces that moved (on an
+earlier disc the map file's support records sit at other places), uses your files where they differ, and still writes
+the image. It then compares every file of the new image with the one built for this release. When they all match, it
+ends with `OK:` and says that only the places of the files on the disc differ, which follow your factory disc; the
+map on it is the tested one. Otherwise it ends with a warning that names the files that differ. Such an image is
 untested: try it in the car as below, with your factory disc at hand. It stops without an image only when it cannot
 make one (a file it needs is missing from your disc, a download is damaged or incomplete, or the disk is full).
 
