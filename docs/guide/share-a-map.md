@@ -5,12 +5,12 @@ is never shared. Instead, the `release` stage of [pipelines/au/build_all.sh](/pi
 [pipelines/wa/build_all.sh](/pipelines/wa/build_all.sh) writes a folder that holds our files and a list of the rest,
 plus a small tool that puts the image together on the downloader's computer from their own factory disc image. That is
 much quicker than a build: it reads the factory image's file system, copies or patches files and writes a new image
-with [iso_build.py](/src/disc/iso_build.py), the same writer the `assemble` stage uses.
+with [iso_build.py](/src/disc/iso_build.py), the same writer the `disc` stage uses.
 
 ## What the release folder holds
 
 `WORK/release/` (override with `RELEASE_DIR`), written by [make_release.py](/pipelines/release/make_release.py) after
-the `assemble` stage:
+the `disc` stage:
 
 | File | What it is |
 |---|---|
@@ -59,10 +59,13 @@ tools. `--compress zlib` is quickest to make and largest.
 ## Run it
 
 ```sh
-kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env release     # after assemble
+kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env release     # after disc
 ```
 
-A full build runs it between `assemble` and `verify`. To check the tools themselves on synthetic discs (no factory
+A full build runs it between `disc` and `verify`. With more than one disc in `FACTORY_DISCS`, it makes one release
+per disc: `WORK/release` for the first and `WORK/release_<part number>` for each other, each made and checked against
+the disc it is for ([pipelines/au/README.md](/pipelines/au/README.md)). Upload each to the same release page and say
+which disc each one needs. To check the tools themselves on synthetic discs (no factory
 data, a few seconds; `--python` also runs the splice with another Python):
 `uv run kiwi-tools/pipelines/release/selftest_release.py`.
 

@@ -44,7 +44,7 @@ Commit the profile: `/ZSOURCE` on the disc records the commit the disc was built
 ```sh
 kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/mymap.env
 ```
-The `assemble` stage must end with the audit saying `CLEAN` and the pre-burn checks passing (or only the tiles you have
+The `disc` stage must end with the audit saying `CLEAN` and the pre-burn checks passing (or only the tiles you have
 decided to accept). For every tile over a limit, look at it before burning: [preview](/docs/guide/preview.md). Then
 [burn and check in the car](/docs/guide/burning.md).
 

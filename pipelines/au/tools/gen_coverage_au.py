@@ -7,7 +7,8 @@
 
 Deterministic (no clock, no randomness, no system fonts: a 5x7 bitmap font is embedded below),
 stdlib + numpy only. Inputs:
-  * REF.iso      - the factory disc: ONLY each BMP's header + palette are reused, so every output has
+  * REF.iso      - the factory disc, or a disc parameters folder (src/disc/disc_params.py) that holds its
+                   COVERAGE pictures: ONLY each BMP's header + palette are reused, so every output has
                    exactly the factory file's size, dimensions, bit depth, palette and trailing bytes;
                    all pixels are newly drawn.
   * LEVELS.json.gz - our OSM display content for levels 3-6 (build/display/lv3456.json.gz) and
@@ -212,14 +213,28 @@ CREDITS_PAGE = "--credits" in sys.argv
 VERSION = sys.argv[sys.argv.index("--version") + 1] if "--version" in sys.argv else "R26"
 DATE = sys.argv[sys.argv.index("--date") + 1] if "--date" in sys.argv else "UNDATED"
 
+def coverage_pictures(ref):
+    """(disc path, bytes) of each /COVERAGE/ picture: from a factory disc image, or from a disc parameters folder
+    (src/disc/disc_params.py), which keeps them under the same paths."""
+    if os.path.isdir(ref):
+        root = os.path.join(ref, "COVERAGE")
+        for d, _, fs in sorted(os.walk(root)):
+            for f in sorted(fs):
+                if f.upper().endswith(".BMP"):
+                    p = os.path.join(d, f)
+                    yield "/" + os.path.relpath(p, ref).replace(os.sep, "/"), open(p, "rb").read()
+        return
+    iso = ISO(ref)
+    for path, size, isdir in iso.walk():
+        if isdir or not path.upper().startswith("/COVERAGE/") or not path.upper().endswith(".BMP"): continue
+        yield path, iso.extract(*iso.find(path))
+
 def main():
     ref, levels, boxes, outdir = sys.argv[1:5]
     tag = sys.argv[sys.argv.index("--tag") + 1] if "--tag" in sys.argv else "OSM WA"
-    iso = ISO(ref); geo = load_geo(levels, boxes); n = 0
+    geo = load_geo(levels, boxes); n = 0
     print(f"geometry: {len(geo[0])} land, {len(geo[1])} water, {len(geo[2])} roads (level 3)")
-    for path, size, isdir in iso.walk():
-        if isdir or not path.upper().startswith("/COVERAGE/") or not path.upper().endswith(".BMP"): continue
-        b = iso.extract(*iso.find(path))
+    for path, b in coverage_pictures(ref):
         # ISO 8.3 names: TOYOTA~1/~2 -> use the long (UDF/Joliet) names for output + watermark
         long = path.replace("TOYOTA~1", "TOYOTA_EGA").replace("TOYOTA~2", "TOYOTA_VGA")
         if CREDITS_PAGE and os.path.basename(long).upper().startswith("NZC"):

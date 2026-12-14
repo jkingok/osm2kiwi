@@ -67,19 +67,21 @@ uv downloads Python 3.13.16 and the exact package versions in [uv.lock](/uv.lock
 kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env
 ```
 Everything goes into `~/kiwi-work/build_au_r26_v04/`. The stages, in order (each one can be run alone by naming it
-after the profile, for example `... au_r26_v04.env assemble`):
+after the profile, for example `... au_r26_v04.env map disc`):
 
 | Stage | What it does |
 |---|---|
 | `check` | input checksums, Python and package versions |
-| `factory` | copies the template files from your factory disc image; lists the disc's map tiles |
+| `params` | reads what the map is built on from your factory disc image (its map tiles, search index layout, coverage pictures) into `params/`; the stages after it don't read the disc until `disc` |
 | `conflate` | merges Main Roads WA speed limits, names and road data into the OpenStreetMap extract |
 | `routing` | road link numbers and the route-planning network |
 | `extract` | roads, coast, land, state borders, buildings, places, suburbs, ABS populations |
 | `levels` | the six zoomed-out map levels, with size budgets, label spacing, highways and the whole-country view |
 | `index` | address (G-NAF) and point-of-interest search for every state |
 | `street` | street level in about 400 regional pieces; dense merged tiles are split |
-| `assemble` | the map file, route-planning regions cut along the street tiles, search index, coverage pictures, `/ZSOURCE`, the disc image, then two checks: no factory map content left (`CLEAN`) and the pre-burn structure checks |
+| `map` | the map file, route-planning regions cut along the street tiles, search index, coverage pictures, `/ZSOURCE` |
+| `disc` | finishes the map file with your factory disc's own support data, builds the disc image, then two checks: no factory map content left (`CLEAN`) and the pre-burn structure checks |
+| `release` | the files you may share ([share-a-map.md](/docs/guide/share-a-map.md)) |
 
 If a stage stops, fix the cause and run it again; `RESUME=1` keeps the finished street-level pieces.
 

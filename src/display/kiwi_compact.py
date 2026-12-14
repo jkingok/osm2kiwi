@@ -21,6 +21,9 @@ Layout of the output
 Kept = parcels stored at or beyond --keep-min-off (default: original disc ALLDATA size, i.e.
 everything kiwi_build_levels.py / kiwi_redivide.py appended). All disc (TomTom) parcels and
 route-guidance frames are dropped.
+--drop-tail leaves the tail out and empties its records' entries: the common map, finished for each
+factory disc by disc_bind.py, which adds that disc's own tail the same way. An input without the
+tail (record 4 empty) is compacted the same way.
 
 Usage: kiwi_compact.py IN_LEVELS.KWI OUT.KWI [--keep-min-off N] [--drop-tail]"""
 import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every src/<area>/ importable, sets KIWI_WORK
@@ -116,7 +119,8 @@ def main():
     new_off = {}
     for old in sorted(kept):
         new_off[old] = cur; cur += kept[old]; cur += -cur % 32
-    tail_lo = recs[4][1]
+    tail_lo = recs[4][1] if 4 in recs else None            # none: an earlier --drop-tail pass already left it out
+    if tail_lo is None: a.drop_tail = True
     tail_hi = a.keep_min_off                               # end of the disc file (appended parcels excluded)
     if not a.drop_tail:
         cur += -cur % 2048; cur += tail_lo % 2048          # same offset mod 2048 as the disc
@@ -129,7 +133,7 @@ def main():
         struct.pack_into('>IH', frame, be, dsa_of(at), len(pmi) // 32)
     for k, (o, off, sz) in recs.items():
         if k in (1, 30): continue
-        if tail_lo <= off < tail_hi:
+        if tail_lo is not None and tail_lo <= off < tail_hi:
             if a.drop_tail: struct.pack_into('>IH', head, o, 0xffffffff, 0)
             else: struct.pack_into('>I', head, o, dsa_of(off + shift))
     out.write(head); out.write(pre); out.write(frame)
