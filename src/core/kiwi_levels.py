@@ -44,8 +44,9 @@ def pid_ll(b):
 
 class Alldata:
     def __init__(self, path):
+        """path: a file name, or an open binary file object (seek/read), such as ALLDATA inside a disc image."""
         self.path = path
-        self.f = open(path, 'rb')
+        self.f = path if hasattr(path, 'read') else open(path, 'rb')
         hdr = self.read(0, 4096)
         self.base = dsa(U4(hdr, 2048))          # Mgmt Header Table rec1 -> parcel mgmt
         d = self.read(self.base, 30)

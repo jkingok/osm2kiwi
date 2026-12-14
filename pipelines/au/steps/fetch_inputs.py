@@ -80,6 +80,7 @@ def pinned(a):
     want = []
     for line in open(a.inputs):
         h, f = line.rstrip('\n').split('  ', 1)
+        if f.endswith('.iso') and a.no_disc: continue          # DISC_PARAMS given: the disc stage checks the disc
         want.append((f, h, None if f.endswith('.iso') else (meta.get(f, {}).get('download') or meta.get(f, {}).get('url')), 'main'))
         if meta.get(f, {}).get('bytes'): expect_size[f] = int(meta[f]['bytes'])
     if a.mrwa:
@@ -199,5 +200,7 @@ if __name__ == '__main__':
     ap.add_argument('--mrwa', action='store_true'); ap.add_argument('--mirror'); ap.add_argument('--latest')
     ap.add_argument('--mrwa-sha', default=os.path.join(REPO, 'pipelines', 'wa', 'mrwa.sha256'))
     ap.add_argument('--out', help='folder for fetched.env and the checksums used (default: WORK)')
+    ap.add_argument('--no-disc', action='store_true',
+                    help='leave out the factory disc image (the build uses a disc parameters folder until its disc stage)')
     a = ap.parse_args(); a.out = a.out or a.work
     latest(a) if a.latest else pinned(a)
