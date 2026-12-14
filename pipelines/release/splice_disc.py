@@ -13,14 +13,16 @@ your factory image, checks the files and pieces it needs against the maker's fac
 with iso_build.py (the tool that built the maker's image) and compares it with the maker's image.
 
 A factory disc that is not the same as the maker's gets warnings, not a refusal: a taken file that differs is used
-as it is, a patch piece that moved is looked for, and if the image is not identical to the maker's in the end you
-are told so and keep it to try. It stops only when it cannot make an image at all (a file it needs is missing, a
+as it is, a patch piece that moved is looked for (in ALLDATA.KWI first in the same Management Header record of your
+disc, since another edition spaces its Denso support records differently), and in the end every file of the new image
+is compared with the maker's: "OK" when they all match even though the image differs (the places of the files follow
+your factory disc), otherwise you are told which files differ and keep the image to try. It stops only when it cannot make an image at all (a file it needs is missing, a
 download is damaged, or the disk is full).
 """
 import sys
 if sys.version_info < (3, 9):
     sys.exit("splice_disc.py needs Python 3.9 or later (you have %d.%d); see python.org/downloads" % sys.version_info[:2])
-import argparse, contextlib, glob, hashlib, io, json, lzma, os, shutil, types, zlib
+import argparse, contextlib, glob, hashlib, io, json, lzma, os, shutil, struct, types, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -151,19 +153,40 @@ def relocate(fac, path, pieces):
     return found
 
 
+def kiwi_records(fac, path):
+    """{record number: byte offset} of the internal Management Header records of your ALLDATA.KWI (18-byte records from
+    byte 2048; an earlier factory edition has the same records, spaced differently)."""
+    if fac.files[path][1] < 2048 + 18 * 40: return {}
+    t = b"".join(fac.ranges(path, 2048, 18 * 40)); recs = {}
+    for i in range(40):
+        dsa, = struct.unpack_from(">I", t, 18 * i)
+        if dsa in (0, 0xFFFFFFFF) or any(t[18 * i + 6:18 * i + 18]): continue
+        recs[i + 1] = (dsa >> 8) * SS + (dsa & 0xFF) * 32
+    return recs
+
+
+def anchored(recs, p, size):
+    """Where copy piece p sits on your disc going by its record ([..., record, offset in it]), or None."""
+    if len(p) < 7 or p[5] not in recs: return None
+    off = recs[p[5]] + p[6]
+    return off if off + p[2] <= size else None
+
+
 class Out:
     """One file of the new disc, written by iso_build.py when it gets there."""
     def __init__(self, e, fac, data, note):
         self.e, self.fac, self.data, self.note, self.size = e, fac, data, note, e["size"]
 
     def copy_to(self, w):
-        e = self.e; self.note(e["path"])
+        e = self.e; self.note(e["path"]); h = hashlib.sha256()
         if e["how"] in ("new", "replace"):
-            for c in self.data.ranges(e["data"], e["size"]): w.write(c)
-            return
-        for p in e["pieces"]:
-            src = self.fac.ranges(e["path"], p[1], p[2]) if p[0] == "copy" else self.data.ranges(p[1], p[2])
-            for c in src: w.write(c)
+            srcs = [self.data.ranges(e["data"], e["size"])]
+        else:
+            srcs = [self.fac.ranges(e["path"], p[1], p[2]) if p[0] == "copy" else self.data.ranges(p[1], p[2])
+                    for p in e["pieces"]]
+        for src in srcs:
+            for c in src: w.write(c); h.update(c)
+        self.sha = h.hexdigest()
 
 
 def find_recipe(path):
@@ -201,7 +224,7 @@ def splice(a):
     data = Data(r["data"], folder); data.check()
 
     say(f"reading {a.factory}")
-    fac = Factory(a.factory); warn = []
+    fac = Factory(a.factory); warn = []; taken_differ = []
     vol = fac.L["volume"]["udf_pvd"]["volume_id"]
     if vol != r["factory"]["volume_id"]:
         warn.append(f"your factory disc is {vol}; this release was made from {r['factory']['volume_id']}")
@@ -215,23 +238,38 @@ def splice(a):
         for e in r["files"]:
             if e["how"] == "take":
                 if fac.files[e["path"]][1] != e["size"] or fac.sha(e["path"]) != e["sha256"]:
+                    taken_differ.append(e["path"])
                     warn.append(f"{e['path']} is not the same as on the maker's factory disc; yours is used as it is")
             elif e["how"] == "patch":
+                size = fac.files[e["path"]][1]
                 bad = [(i, p) for i, p in enumerate(e["pieces"]) if p[0] == "copy" and
-                       (p[1] + p[2] > fac.files[e["path"]][1] or fac.sha(e["path"], p[1], p[2]) != p[3])]
+                       (p[1] + p[2] > size or fac.sha(e["path"], p[1], p[2]) != p[3])]
                 if not bad: continue
                 say(f"  {len(bad)} piece(s) of {e['path']} are not where expected; looking for them")
-                moved = relocate(fac, e["path"], bad)
+                recs = kiwi_records(fac, e["path"]) if any(len(p) > 6 for _, p in bad) else {}
+                moved = {}
+                for i, p in bad:     # first in the same record on your disc (an edition that spaces records differently)
+                    off = anchored(recs, p, size)
+                    if off is not None and fac.sha(e["path"], off, p[2]) == p[3]: moved[i] = off
+                rest = [(i, p) for i, p in bad if i not in moved]
+                if rest: moved.update(relocate(fac, e["path"], rest))
                 for i, off in moved.items(): e["pieces"][i][1] = off
-                lost = [p for i, p in bad if i not in moved]
+                lost = [(i, p) for i, p in bad if i not in moved]
                 if moved:
                     warn.append(f"{e['path']}: {len(moved)} piece(s) found at another place on your factory disc")
                 if lost:
-                    warn.append(f"{e['path']}: {len(lost)} piece(s) ({sum(p[2] for p in lost):,} bytes) differ from the "
-                                f"maker's factory disc and were not found elsewhere; your bytes are used as they are")
-                    for p in lost:   # a piece past the end of the file cannot be read at all
-                        if p[1] + p[2] > fac.files[e["path"]][1]:
+                    where = {}
+                    for i, p in lost:    # your own bytes, from the same place in the same record where there is one
+                        off = anchored(recs, p, size)
+                        if off is not None: e["pieces"][i][1] = off
+                        elif p[1] + p[2] > size:   # a piece past the end of the file cannot be read at all
                             raise Stop(f"{e['path']} on your factory disc is too short for this release")
+                        k = f"record {p[5]}" if off is not None else "the Data Volume" if p[1] < 2048 else "elsewhere"
+                        where.setdefault(k, []).append((e["pieces"][i][1], p[2]))
+                    warn.append(f"{e['path']}: {len(lost)} piece(s) ({sum(p[2] for _, p in lost):,} bytes) differ from "
+                                "the maker's factory disc and were not found elsewhere; your bytes are used as they are: "
+                                + "; ".join(f"{k} " + ", ".join(f"{n:,} at {o:,}" for o, n in v[:4])
+                                            + (" ..." if len(v) > 4 else "") for k, v in where.items()))
     for w in warn: say("WARNING:", w)
 
     L = fac.L
@@ -269,8 +307,14 @@ def splice(a):
     if sha == r["output"]["sha256"]:
         say(f"OK: {out}\n    identical to the maker's image (sha256 {sha})")
         return 0
+    differ = [o.e["path"] for _, o in puts if o.sha != o.e["sha256"]] + taken_differ
+    if not differ and not a.skip_checks:
+        say(f"OK: {out}\n    every file is identical to the maker's image; only where the files sit on the disc "
+            f"differs, which follows your factory disc (sha256 {sha})")
+        return 0
     say(f"WARNING: {out} is not identical to the maker's image (sha256 {sha}, {size:,} bytes; the maker's is "
-        f"{r['output']['sha256']}, {r['output']['size']:,} bytes).")
+        f"{r['output']['sha256']}, {r['output']['size']:,} bytes)."
+        + (f"\n    Files that differ: {', '.join(differ[:8])}{' ...' if len(differ) > 8 else ''}" if differ else ""))
     say("    That is expected when your factory disc differs (see the warnings above). The image may still work:"
         "\n    try it in the car with your factory disc at hand, as the README says.")
     return 2
