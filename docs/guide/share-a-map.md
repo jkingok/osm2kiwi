@@ -63,8 +63,7 @@ kiwi-tools/pipelines/au/build_all.sh pipelines/au/discs/au_r26_v04.env release  
 ```
 
 A full build runs it between `disc` and `verify`. With more than one disc in `FACTORY_DISCS`, it makes one release
-per disc: `WORK/release` for the first and `WORK/release_<part number>` for each other, each made and checked against
-the disc it is for ([pipelines/au/README.md](/pipelines/au/README.md)). Upload each to the same release page and say
+per disc, `WORK/release/<part number>/` for each, made and checked against the disc it is for ([pipelines/au/README.md](/pipelines/au/README.md)). Upload each to the same release page and say
 which disc each one needs. To check the tools themselves on synthetic discs (no factory
 data, a few seconds; `--python` also runs the splice with another Python):
 `uv run kiwi-tools/pipelines/release/selftest_release.py`.
