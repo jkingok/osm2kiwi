@@ -12,7 +12,7 @@ Every disc that reaches the car gets a row here, a git tag `discN`, and a frozen
 - Car check before driving (every new disc, parked, engine running, factory disc at hand): zoom through every scale at home and over Perth CBD, tap a street, then run the search checks S1-S5 (address) and P1-P3 (POI) from [DISC3_PLAN.md](/docs/history/DISC3_PLAN.md) and note the step where each stops; any fault = factory disc back in, no driving. Detail in [DISC2_PLAN.md](/docs/history/DISC2_PLAN.md).
 - RULE (the owner, 2026-11-28): routing works on Disc 1 (route, recalculation, ETA). Keep later discs to visual and metadata changes; do not change REGION, link IDs or route tables beyond Disc 2 without the owner's say-so. Disc 2 check: REGION identical to Disc 1; L0 navigable links 184,088 -> 184,160 (+216 service links Disc 1 had lost to overflow, -27 navigable service links thinned in inner-Perth tile 285321664; v4 restores those 27, never drops navigable); only routing-adjacent changes are service-road class 7 -> 6 and L1-L4 link IDs.
 - Before burning: [`preburn_check.py`](/src/disc/preburn_check.py) ALL PASS, image sha256 recorded here, then tag the commit `discN`.
-- Burn on macOS with [`burn_dvdr_mac.sh`](/scripts/burn_dvdr_mac.sh) (DVD-R) and require `VERIFY OK`.
+- Burn the image to DVD-R with the computer's own burner, checked after burning ([burning.md](/docs/guide/burning.md)).
 
 | Disc | Date | Image (build/discs/) | sha256 | VERSION.TXT | Data version | Media | Result |
 |---|---|---|---|---|---|---|---|
