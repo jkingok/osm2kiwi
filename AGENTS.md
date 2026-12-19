@@ -18,7 +18,7 @@ is for people and agents changing the code or docs.
 | [pipelines/wa/](/pipelines/wa) | One-command, checksummed Western Australia build ([build_all.sh](/pipelines/wa/build_all.sh)) |
 | [pipelines/au/](/pipelines/au) | National (Australia) build: the step scripts used for Discs 4 and 5 |
 | [pipelines/release/](/pipelines/release) | Shareable release of a built disc ([make_release.py](/pipelines/release/make_release.py)) and the user's splice tool ([splice_disc.py](/pipelines/release/splice_disc.py)), which rebuilds the image file by file from their factory disc; per-file factory/ours classification scripts |
-| [scripts/](/scripts) | User-facing shell entry points (build, burn, mock, checks) |
+| [scripts/](/scripts) | User-facing shell entry points (build, mock, checks) |
 | [docs/format/](/docs/format) | What we know about the format; [docs/history/](/docs/history) plans and logs as they were written |
 
 ## Conventions

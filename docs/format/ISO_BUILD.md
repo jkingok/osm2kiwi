@@ -13,7 +13,6 @@ python3 iso_build.py build build/iso/layout_ref.json OUT.iso \
     --put /ALLDATA.KWI=... --put /REGION.KWI=... [--put-dir /IDX=dir --prune] [--version-text ...]
 python3 iso_build.py verify A.iso B.iso
 ./build_wa_iso.sh                                # WA disc from current build outputs
-./burn_dvd.sh OUT.iso [--go]                     # see BURN.md
 ```
 `layout_ref.json` and all images stay in `$KIWI_WORK/build/iso/` (never in git, never off your machine).
 

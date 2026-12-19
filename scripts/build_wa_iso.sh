@@ -26,4 +26,4 @@ fi
 [ -n "${VERSION_TEXT:-}" ] && args+=(--version-text "$VERSION_TEXT")
 python3 $T/src/disc/iso_build.py build "$LAYOUT" "$OUT" "${args[@]}"
 python3 $T/src/disc/iso_profile.py "$OUT" "$OUT.profile.json" >/dev/null
-echo "built $OUT ($(du -h "$OUT" | cut -f1)). Burn with: $T/scripts/burn_dvd.sh \"$OUT\""
+echo "built $OUT ($(du -h "$OUT" | cut -f1)). Burn it to DVD-R: $T/docs/guide/burning.md"

@@ -14,7 +14,7 @@
    and looked up in a hash set of the factory map files' blocks (2048-B aligned). Zero/constant
    blocks are ignored, as are short-period filler blocks and the reviewed EXEMPT_BLOCKS. Catches factory parcels that were copied (e.g. `cp ALLDATA.KWI` + append).
    Limitation: factory data copied to a non-2048-aligned offset is not detected.
-3. Image checks: the same ISO/UDF anchor checks burn_dvd.sh does, plus DVD+R SL fit.
+3. Image checks: the ISO 9660 and UDF anchors, and that the image fits a single-layer DVD.
 Exit 0 = clean, 1 = factory content found.
 """
 import os, sys, pathlib  # noqa: E401  kiwi-tools path bootstrap: makes every src/<area>/ importable, sets KIWI_WORK
